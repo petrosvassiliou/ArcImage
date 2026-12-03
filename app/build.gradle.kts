@@ -13,9 +13,9 @@ android {
         applicationId = "com.arcimage.app"
         minSdk = 28
         targetSdk = 36
-        // CI overrides these via -PversionCode / -PversionName (e.g. from a v1.2.3 tag)
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 10103
-        versionName = (project.findProperty("versionName") as String?) ?: "1.1.3"
+        // CI overrides these via -PversionCode / -PversionName (e.g. from a v2.0.0-beta.1 tag)
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 20000
+        versionName = (project.findProperty("versionName") as String?) ?: "2.0.0-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -87,6 +87,7 @@ android {
         jvmTarget = "17"
         freeCompilerArgs += listOf(
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
+            "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
             "-opt-in=androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi",
             "-opt-in=androidx.compose.foundation.ExperimentalFoundationApi"
         )
@@ -145,10 +146,11 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-    // Material 3 Adaptive Layout (ListDetailPaneScaffold & WindowSizeClass for Googlebook OS)
+    // Material 3 Adaptive Layout & Foldable WindowManager Posture (Phones, Foldables, Tablets)
     implementation(libs.androidx.compose.adaptive)
     implementation(libs.androidx.compose.adaptive.layout)
     implementation(libs.androidx.compose.adaptive.navigation)
+    implementation(libs.androidx.window)
 
     // Jetpack Glance AppWidget with Material 3 (Googlebook OS Desktop & Android Homescreen Widget)
     implementation(libs.androidx.glance.appwidget)

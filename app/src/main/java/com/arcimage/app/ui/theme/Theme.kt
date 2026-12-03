@@ -1,6 +1,9 @@
 package com.arcimage.app.ui.theme
 
 import android.os.Build
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -10,9 +13,23 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.arcimage.app.model.ThemePreference
+
+/**
+ * Material 3 Expressive spring physics tokens (matching ExpressiveMotionTokens):
+ * bouncy under-damped spatial springs for morphing shapes/layout, and crisp critically-damped springs for color/opacity.
+ */
+object ArcExpressiveMotion {
+    fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.62f, stiffness = 800f)
+    fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.78f, stiffness = 380f)
+    fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = spring(dampingRatio = 1.0f, stiffness = 3800f)
+    fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = spring(dampingRatio = 1.0f, stiffness = 1600f)
+}
 
 private val LightColorScheme = lightColorScheme(
     primary = ArcPrimaryLight,
@@ -28,7 +45,9 @@ private val LightColorScheme = lightColorScheme(
     tertiaryContainer = ArcTertiaryContainerLight,
     onTertiaryContainer = ArcOnTertiaryContainerLight,
     error = ArcErrorLight,
+    onError = ArcOnErrorLight,
     errorContainer = ArcErrorContainerLight,
+    onErrorContainer = ArcOnErrorContainerLight,
     background = ArcBackgroundLight,
     onBackground = ArcOnBackgroundLight,
     surface = ArcSurfaceLight,
@@ -58,7 +77,9 @@ private val DarkColorScheme = darkColorScheme(
     tertiaryContainer = ArcTertiaryContainerDark,
     onTertiaryContainer = ArcOnTertiaryContainerDark,
     error = ArcErrorDark,
+    onError = ArcOnErrorDark,
     errorContainer = ArcErrorContainerDark,
+    onErrorContainer = ArcOnErrorContainerDark,
     background = ArcBackgroundDark,
     onBackground = ArcOnBackgroundDark,
     surface = ArcSurfaceDark,
@@ -74,19 +95,44 @@ private val DarkColorScheme = darkColorScheme(
     surfaceContainerHighest = ArcSurfaceContainerHighestDark
 )
 
-/** Generous, modern corner radii used throughout ArcImage (cards, sheets, chips). */
+/** Material 3 Expressive corner radii: sculpted squircles, expressive pills, and generous sheets. */
 val ArcImageShapes = Shapes(
-    extraSmall = RoundedCornerShape(8.dp),
-    small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(24.dp),
-    extraLarge = RoundedCornerShape(32.dp)
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp)
 )
+
+/**
+ * Animates a corner radius using Material 3 Expressive spatial spring physics —
+ * morphing cards, tiles, and toggle buttons smoothly between active/pressed and resting states.
+ */
+@Composable
+fun rememberExpressiveMorphShape(
+    selected: Boolean,
+    pressed: Boolean = false,
+    restingRadius: Dp = 20.dp,
+    selectedRadius: Dp = 28.dp,
+    pressedRadius: Dp = 12.dp
+): Shape {
+    val target = when {
+        pressed -> pressedRadius
+        selected -> selectedRadius
+        else -> restingRadius
+    }
+    val animatedRadius by animateDpAsState(
+        targetValue = target,
+        animationSpec = ArcExpressiveMotion.fastSpatialSpec(),
+        label = "expressiveCornerMorph"
+    )
+    return RoundedCornerShape(animatedRadius)
+}
 
 @Composable
 fun ArcImageTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
-    dynamicColor: Boolean = false,
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themePreference) {
@@ -106,8 +152,8 @@ fun ArcImageTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = ArcImageTypography,
         shapes = ArcImageShapes,
+        typography = ArcImageTypography,
         content = content
     )
 }

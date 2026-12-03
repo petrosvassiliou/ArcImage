@@ -5,6 +5,11 @@
 .DS_Store
 /build/
 /app/build/
+/macos/.build/
+/macos/build/
+/macos/.swiftpm/
+/dist/
+*.dmg
 /captures/
 .externalNativeBuild/
 .cxx/

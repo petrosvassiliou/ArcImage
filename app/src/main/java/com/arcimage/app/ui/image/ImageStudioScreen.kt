@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -37,7 +40,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
@@ -47,7 +52,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth
 import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
 import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
 import androidx.compose.runtime.Composable
@@ -77,9 +82,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -87,7 +94,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.window.core.layout.WindowWidthSizeClass
 import coil.compose.AsyncImage
 import com.arcimage.app.R
 import com.arcimage.app.data.files.DeviceFileRepository
@@ -96,16 +102,20 @@ import com.arcimage.app.model.FileSizeFormatter
 import com.arcimage.app.model.ImageBatchItem
 import com.arcimage.app.model.ImageFormat
 import com.arcimage.app.model.ResizeMode
+import com.arcimage.app.ui.adaptive.FoldableLayoutState
+import com.arcimage.app.ui.adaptive.rememberFoldableLayoutState
 import com.arcimage.app.ui.archive.DeviceFolderPickerDialog
 import com.arcimage.app.ui.archive.resolveInitialDestinationFolder
 import com.arcimage.app.ui.components.DeterminateProgressDialog
 import com.arcimage.app.ui.components.DropZoneOverlay
+import com.arcimage.app.ui.components.ExpressiveSplitButton
 import com.arcimage.app.ui.components.FloatingActionPill
 import com.arcimage.app.ui.components.ModernEmptyState
 import com.arcimage.app.ui.components.RoundedListContainer
 import com.arcimage.app.ui.components.StatusBannerCard
 import com.arcimage.app.ui.components.shareOutputUri
-import com.arcimage.app.ui.theme.ArcBrandGradient
+import com.arcimage.app.ui.theme.ArcExpressiveHeroGradient
+import com.arcimage.app.ui.theme.ArcExpressiveMotion
 import com.arcimage.app.ui.util.arcFileDropTarget
 import com.arcimage.app.ui.util.arcHoverable
 import com.arcimage.app.ui.util.arcPointerContextActions
@@ -122,6 +132,7 @@ fun ImageStudioScreen(
     viewModel: ImageStudioViewModel,
     triggerOpenImagePicker: Boolean,
     onConsumedQuickLaunch: () -> Unit,
+    foldableState: FoldableLayoutState = rememberFoldableLayoutState(),
     onRegisterSubBackHandler: (((() -> Boolean)?) -> Unit)? = null,
     shortcutEvents: Flow<ShortcutAction>? = null,
     modifier: Modifier = Modifier
@@ -129,9 +140,11 @@ fun ImageStudioScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val navigator = rememberListDetailPaneScaffoldNavigator<String>()
     val adaptiveInfo = currentWindowAdaptiveInfo()
-    val isCompactWidth = adaptiveInfo.windowSizeClass.windowWidthSizeClass == WindowWidthSizeClass.COMPACT
+    val directive = calculatePaneScaffoldDirectiveWithTwoPanesOnMediumWidth(adaptiveInfo)
+    val navigator = rememberListDetailPaneScaffoldNavigator<String>(scaffoldDirective = directive)
+    val isSinglePane = !foldableState.supportsDualPane && !foldableState.isTabletopPosture
+
     var isDragHovering by rememberSaveable { mutableStateOf(false) }
     var showDestinationPickerDialog by rememberSaveable { mutableStateOf(false) }
 
@@ -193,12 +206,16 @@ fun ImageStudioScreen(
         }
     }
 
+    val launchNativePhotoPicker: () -> Unit = {
+        photoPickerLauncher.launch(
+            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        )
+    }
+
     LaunchedEffect(triggerOpenImagePicker) {
         if (triggerOpenImagePicker) {
             onConsumedQuickLaunch()
-            photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-            )
+            launchNativePhotoPicker()
         }
     }
 
@@ -222,62 +239,115 @@ fun ImageStudioScreen(
                 onUrisDropped = { uris -> viewModel.addImages(uris) }
             )
     ) {
-        NavigableListDetailPaneScaffold(
-            navigator = navigator,
-            listPane = {
-                AnimatedPane {
-                    ImageBatchMasterPane(
-                        uiState = uiState,
-                        isCompactWidth = isCompactWidth,
-                        estimateItemSize = { viewModel.estimateItemBytes(it) },
-                        onAddImages = {
-                            openImageDocsLauncher.launch(arrayOf("image/*"))
-                        },
-                        onChooseDestination = requestDestinationPicker,
-                        onOpenSettingsPane = {
-                            scope.launch {
-                                navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, "settings")
-                            }
-                        },
-                        onSelectAll = { viewModel.selectAll() },
-                        onClearSelection = { viewModel.clearSelection() },
-                        onRemoveSelected = { viewModel.removeSelected() },
-                        onClearBatch = { viewModel.clearBatch() },
-                        onFocusAndInspect = { id ->
-                            viewModel.focusItem(id)
-                            if (isCompactWidth) {
-                                scope.launch {
-                                    navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id)
-                                }
-                            }
-                        },
-                        onToggleSelect = { viewModel.toggleSelection(it) },
-                        onRemoveSingle = { viewModel.removeItem(it) },
-                        onProcessBatch = { viewModel.processBatch() },
-                        onDismissBanner = { viewModel.dismissBanner() }
-                    )
-                }
-            },
-            detailPane = {
-                AnimatedPane {
-                    ImageSettingsDetailPane(
-                        uiState = uiState,
-                        estimateItemSize = { viewModel.estimateItemBytes(it) },
-                        showBackButton = navigator.canNavigateBack(),
-                        onNavigateBack = { scope.launch { navigator.navigateBack() } },
-                        onSelectResizeMode = { viewModel.setResizeMode(it) },
-                        onChangeCustomPercent = { viewModel.setCustomPercentage(it) },
-                        onChangeExactWidth = { viewModel.setExactWidth(it) },
-                        onChangeExactHeight = { viewModel.setExactHeight(it) },
-                        onToggleAspectRatio = { viewModel.setMaintainAspectRatio(it) },
-                        onChangeQuality = { viewModel.setQuality(it) },
-                        onSelectFormat = { viewModel.setOutputFormat(it) },
-                        onTogglePreserveExif = { viewModel.setPreserveExif(it) },
-                        onProcessBatch = { viewModel.processBatch() }
-                    )
-                }
+        if (foldableState.isTabletopPosture) {
+            // =====================================================================
+            // FOLDABLE TABLETOP POSTURE:
+            // Batch photo preview stage above crease; transformation controls below
+            // =====================================================================
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(foldableState.hingeGutterHeight)
+            ) {
+                ImageBatchMasterPane(
+                    uiState = uiState,
+                    isSinglePane = false,
+                    estimateItemSize = { viewModel.estimateItemBytes(it) },
+                    onAddPhotoPicker = launchNativePhotoPicker,
+                    onAddImageDocuments = { openImageDocsLauncher.launch(arrayOf("image/*")) },
+                    onChooseDestination = requestDestinationPicker,
+                    onOpenSettingsPane = { },
+                    onSelectAll = { viewModel.selectAll() },
+                    onClearSelection = { viewModel.clearSelection() },
+                    onRemoveSelected = { viewModel.removeSelected() },
+                    onClearBatch = { viewModel.clearBatch() },
+                    onFocusAndInspect = { id -> viewModel.focusItem(id) },
+                    onToggleSelect = { viewModel.toggleSelection(it) },
+                    onRemoveSingle = { viewModel.removeItem(it) },
+                    onProcessBatch = { viewModel.processBatch() },
+                    onDismissBanner = { viewModel.dismissBanner() },
+                    modifier = Modifier.weight(1f)
+                )
+
+                ImageSettingsDetailPane(
+                    uiState = uiState,
+                    estimateItemSize = { viewModel.estimateItemBytes(it) },
+                    showBackButton = false,
+                    onNavigateBack = { },
+                    onSelectResizeMode = { viewModel.setResizeMode(it) },
+                    onChangeCustomPercent = { viewModel.setCustomPercentage(it) },
+                    onChangeExactWidth = { viewModel.setExactWidth(it) },
+                    onChangeExactHeight = { viewModel.setExactHeight(it) },
+                    onToggleAspectRatio = { viewModel.setMaintainAspectRatio(it) },
+                    onChangeQuality = { viewModel.setQuality(it) },
+                    onSelectFormat = { viewModel.setOutputFormat(it) },
+                    onTogglePreserveExif = { viewModel.setPreserveExif(it) },
+                    onProcessBatch = { viewModel.processBatch() },
+                    modifier = Modifier.weight(1f)
+                )
             }
-        )
+        } else {
+            // =====================================================================
+            // PHONES, UNFOLDED FOLDABLES, BOOK POSTURE & TABLETS:
+            // Hinge-aware NavigableListDetailPaneScaffold (2 panes on ≥600dp & Book Fold)
+            // =====================================================================
+            NavigableListDetailPaneScaffold(
+                navigator = navigator,
+                listPane = {
+                    AnimatedPane {
+                        ImageBatchMasterPane(
+                            uiState = uiState,
+                            isSinglePane = isSinglePane,
+                            estimateItemSize = { viewModel.estimateItemBytes(it) },
+                            onAddPhotoPicker = launchNativePhotoPicker,
+                            onAddImageDocuments = { openImageDocsLauncher.launch(arrayOf("image/*")) },
+                            onChooseDestination = requestDestinationPicker,
+                            onOpenSettingsPane = {
+                                scope.launch {
+                                    navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, "settings")
+                                }
+                            },
+                            onSelectAll = { viewModel.selectAll() },
+                            onClearSelection = { viewModel.clearSelection() },
+                            onRemoveSelected = { viewModel.removeSelected() },
+                            onClearBatch = { viewModel.clearBatch() },
+                            onFocusAndInspect = { id ->
+                                viewModel.focusItem(id)
+                                if (isSinglePane) {
+                                    scope.launch {
+                                        navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id)
+                                    }
+                                }
+                            },
+                            onToggleSelect = { viewModel.toggleSelection(it) },
+                            onRemoveSingle = { viewModel.removeItem(it) },
+                            onProcessBatch = { viewModel.processBatch() },
+                            onDismissBanner = { viewModel.dismissBanner() }
+                        )
+                    }
+                },
+                detailPane = {
+                    AnimatedPane {
+                        ImageSettingsDetailPane(
+                            uiState = uiState,
+                            estimateItemSize = { viewModel.estimateItemBytes(it) },
+                            showBackButton = navigator.canNavigateBack(),
+                            onNavigateBack = { scope.launch { navigator.navigateBack() } },
+                            onSelectResizeMode = { viewModel.setResizeMode(it) },
+                            onChangeCustomPercent = { viewModel.setCustomPercentage(it) },
+                            onChangeExactWidth = { viewModel.setExactWidth(it) },
+                            onChangeExactHeight = { viewModel.setExactHeight(it) },
+                            onToggleAspectRatio = { viewModel.setMaintainAspectRatio(it) },
+                            onChangeQuality = { viewModel.setQuality(it) },
+                            onSelectFormat = { viewModel.setOutputFormat(it) },
+                            onTogglePreserveExif = { viewModel.setPreserveExif(it) },
+                            onProcessBatch = { viewModel.processBatch() }
+                        )
+                    }
+                }
+            )
+        }
 
         DropZoneOverlay(visible = isDragHovering)
     }
@@ -317,9 +387,10 @@ fun ImageStudioScreen(
 @Composable
 private fun ImageBatchMasterPane(
     uiState: ImageStudioUiState,
-    isCompactWidth: Boolean,
+    isSinglePane: Boolean,
     estimateItemSize: (ImageBatchItem) -> Long,
-    onAddImages: () -> Unit,
+    onAddPhotoPicker: () -> Unit,
+    onAddImageDocuments: () -> Unit,
     onChooseDestination: () -> Unit,
     onOpenSettingsPane: () -> Unit,
     onSelectAll: () -> Unit,
@@ -330,27 +401,31 @@ private fun ImageBatchMasterPane(
     onToggleSelect: (String) -> Unit,
     onRemoveSingle: (String) -> Unit,
     onProcessBatch: () -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Top Action Toolbar (pill-shaped controls)
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilledTonalButton(onClick = onAddImages, shape = CircleShape) {
-                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.image_add_photos))
-            }
+            ExpressiveSplitButton(
+                text = stringResource(R.string.image_add_photos),
+                leadingIcon = Icons.Rounded.AddPhotoAlternate,
+                onPrimaryClick = onAddPhotoPicker,
+                onTrailingClick = onAddImageDocuments,
+                trailingIcon = Icons.Rounded.FolderOpen,
+                trailingContentDescription = stringResource(R.string.files_open_documents),
+                tonal = true
+            )
 
-            if (isCompactWidth) {
+            if (isSinglePane) {
                 OutlinedButton(onClick = onOpenSettingsPane, shape = CircleShape) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
@@ -382,7 +457,8 @@ private fun ImageBatchMasterPane(
                 IconButton(onClick = onRemoveSelected) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = stringResource(R.string.action_remove_selected)
+                        contentDescription = stringResource(R.string.action_remove_selected),
+                        tint = MaterialTheme.colorScheme.error
                     )
                 }
             } else if (uiState.batchItems.isNotEmpty()) {
@@ -406,21 +482,22 @@ private fun ImageBatchMasterPane(
             onDismiss = onDismissBanner
         )
 
-        // Responsive Grid Preview with floating batch action pill
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (uiState.batchItems.isEmpty()) {
                 ModernEmptyState(
-                    icon = Icons.Rounded.Image,
+                    icon = Icons.Rounded.PhotoLibrary,
                     title = stringResource(R.string.image_empty_title),
                     description = stringResource(R.string.image_empty_desc),
                     primaryText = stringResource(R.string.image_add_photos),
-                    onPrimary = onAddImages,
+                    onPrimary = onAddPhotoPicker,
+                    secondaryText = stringResource(R.string.files_open_documents),
+                    onSecondary = onAddImageDocuments,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 RoundedListContainer(modifier = Modifier.fillMaxSize()) {
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 168.dp),
+                        columns = GridCells.Adaptive(minSize = 160.dp),
                         contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 96.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -448,7 +525,6 @@ private fun ImageBatchMasterPane(
                     }
                 }
 
-                // Floating Batch Action Pill
                 val activeItems = if (uiState.selectedIds.isNotEmpty()) {
                     uiState.batchItems.filter { it.id in uiState.selectedIds }
                 } else {
@@ -459,12 +535,12 @@ private fun ImageBatchMasterPane(
                 FloatingActionPill(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(16.dp)
+                        .padding(14.dp)
                 ) {
                     Column(
                         modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(start = 8.dp, end = 4.dp)
+                            .weight(1f)
+                            .padding(end = 4.dp)
                     ) {
                         Text(
                             text = stringResource(
@@ -477,13 +553,14 @@ private fun ImageBatchMasterPane(
                                 )
                             ),
                             style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "${uiState.config.outputFormat.displayName} • ${uiState.config.quality}%",
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1
                         )
                     }
@@ -516,14 +593,25 @@ private fun ImageGridCard(
     val (hoverSource, isHovered) = rememberArcHoverState()
     var menuOffset by remember { mutableStateOf<Offset?>(null) }
 
+    val cardRadius by animateDpAsState(
+        targetValue = if (isSelected) 28.dp else 22.dp,
+        animationSpec = ArcExpressiveMotion.fastSpatialSpec(),
+        label = "imageCardRadius"
+    )
+    val containerColor by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+            isHovered || isFocused -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> MaterialTheme.colorScheme.surfaceContainer
+        },
+        animationSpec = ArcExpressiveMotion.fastEffectsSpec(),
+        label = "imageCardBg"
+    )
+
     Box {
         Surface(
-            shape = MaterialTheme.shapes.large,
-            color = when {
-                isSelected -> MaterialTheme.colorScheme.secondaryContainer
-                isHovered || isFocused -> MaterialTheme.colorScheme.surfaceContainerHigh
-                else -> MaterialTheme.colorScheme.surfaceContainer
-            },
+            shape = RoundedCornerShape(cardRadius),
+            color = containerColor,
             border = if (isFocused) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
             modifier = Modifier
                 .fillMaxWidth()
@@ -538,10 +626,17 @@ private fun ImageGridCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .aspectRatio(1.3f)
-                        .clip(MaterialTheme.shapes.medium)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .aspectRatio(1.28f)
+                        .clip(RoundedCornerShape((cardRadius - 6.dp).coerceAtLeast(14.dp)))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Image,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.size(36.dp)
+                    )
                     AsyncImage(
                         model = item.uri,
                         contentDescription = item.name,
@@ -558,7 +653,7 @@ private fun ImageGridCard(
                     )
 
                     Surface(
-                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.85f),
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.86f),
                         shape = CircleShape,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -567,7 +662,7 @@ private fun ImageGridCard(
                         Text(
                             text = targetFormatLabel,
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.inverseOnSurface,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                         )
@@ -612,7 +707,6 @@ private fun ImageGridCard(
             }
         }
 
-        // Googlebook OS Right-Click / Long-Press Context Menu
         menuOffset?.let { pos ->
             DropdownMenu(
                 expanded = true,
@@ -673,7 +767,6 @@ private fun ImageGridCard(
     }
 }
 
-/** Rounded tonal tile grouping one block of settings, matching the Files screen panels. */
 @Composable
 private fun SettingsSection(
     title: String,
@@ -691,7 +784,7 @@ private fun SettingsSection(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             content()
@@ -714,8 +807,10 @@ private fun ImageSettingsDetailPane(
     onChangeQuality: (Int) -> Unit,
     onSelectFormat: (ImageFormat) -> Unit,
     onTogglePreserveExif: (Boolean) -> Unit,
-    onProcessBatch: () -> Unit
+    onProcessBatch: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     val activeItems = if (uiState.selectedIds.isNotEmpty()) {
         uiState.batchItems.filter { it.id in uiState.selectedIds }
     } else {
@@ -747,9 +842,10 @@ private fun ImageSettingsDetailPane(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.extraLarge,
-        modifier = Modifier
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier
             .fillMaxSize()
-            .padding(12.dp)
+            .padding(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Column(
             modifier = Modifier
@@ -770,8 +866,8 @@ private fun ImageSettingsDetailPane(
                 }
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(MaterialTheme.shapes.small)
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.secondaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
@@ -785,17 +881,16 @@ private fun ImageSettingsDetailPane(
                 Text(
                     text = stringResource(R.string.image_settings_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Bold
                 )
             }
 
-            // Before / After Comparison Summary (brand gradient card)
             if (uiState.batchItems.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.large)
-                        .background(ArcBrandGradient)
+                        .background(ArcExpressiveHeroGradient)
                         .padding(18.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -847,7 +942,7 @@ private fun ImageSettingsDetailPane(
                                     activeOutputBytes
                                 ),
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
@@ -855,16 +950,19 @@ private fun ImageSettingsDetailPane(
                 }
             }
 
-            // 1. Resize Mode Selector
             SettingsSection(title = stringResource(R.string.image_resize_mode_label)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     ResizeMode.entries.forEach { mode ->
+                        val selected = uiState.config.resizeMode == mode
                         FilterChip(
-                            selected = uiState.config.resizeMode == mode,
-                            onClick = { onSelectResizeMode(mode) },
+                            selected = selected,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectResizeMode(mode)
+                            },
                             shape = CircleShape,
                             label = { Text(stringResource(mode.labelRes)) }
                         )
@@ -935,7 +1033,6 @@ private fun ImageSettingsDetailPane(
                 }
             }
 
-            // 2. Output Format Conversion Selector
             SettingsSection(title = stringResource(R.string.image_target_format_label)) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -944,7 +1041,10 @@ private fun ImageSettingsDetailPane(
                     ImageFormat.entries.forEach { fmt ->
                         FilterChip(
                             selected = uiState.config.outputFormat == fmt,
-                            onClick = { onSelectFormat(fmt) },
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectFormat(fmt)
+                            },
                             shape = CircleShape,
                             label = { Text(fmt.displayName) }
                         )
@@ -952,7 +1052,6 @@ private fun ImageSettingsDetailPane(
                 }
             }
 
-            // 3. Quality / Compression Slider (1–100%) + Estimated Output Size
             SettingsSection(title = stringResource(R.string.image_quality_label, uiState.config.quality)) {
                 Slider(
                     value = uiState.config.quality.toFloat(),
@@ -970,7 +1069,6 @@ private fun ImageSettingsDetailPane(
                 )
             }
 
-            // 4. Preserve vs Strip EXIF Metadata Toggle
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -987,7 +1085,7 @@ private fun ImageSettingsDetailPane(
                         Text(
                             text = stringResource(R.string.image_preserve_exif_label),
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = stringResource(R.string.image_preserve_exif_desc),

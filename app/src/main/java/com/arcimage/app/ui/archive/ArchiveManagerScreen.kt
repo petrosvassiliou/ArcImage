@@ -4,7 +4,11 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -38,6 +43,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.SelectAll
@@ -52,9 +58,10 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -71,12 +78,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.window.core.layout.WindowWidthSizeClass
 import com.arcimage.app.R
 import com.arcimage.app.data.files.DeviceFileRepository
 import com.arcimage.app.data.util.DocumentUriHelper
@@ -86,8 +91,11 @@ import com.arcimage.app.model.ArchiveOperationType
 import com.arcimage.app.model.ArchiveWorkspaceMode
 import com.arcimage.app.model.FileSizeFormatter
 import com.arcimage.app.model.SourceItem
+import com.arcimage.app.ui.adaptive.FoldableLayoutState
+import com.arcimage.app.ui.adaptive.rememberFoldableLayoutState
 import com.arcimage.app.ui.components.DeterminateProgressDialog
 import com.arcimage.app.ui.components.DropZoneOverlay
+import com.arcimage.app.ui.components.ExpressiveSplitButton
 import com.arcimage.app.ui.components.FileKindTile
 import com.arcimage.app.ui.components.FloatingActionPill
 import com.arcimage.app.ui.components.ModernEmptyState
@@ -95,7 +103,8 @@ import com.arcimage.app.ui.components.PillSearchField
 import com.arcimage.app.ui.components.PillTabs
 import com.arcimage.app.ui.components.RoundedListContainer
 import com.arcimage.app.ui.components.StatusBannerCard
-import com.arcimage.app.ui.theme.ArcBrandGradient
+import com.arcimage.app.ui.theme.ArcExpressiveHeroGradient
+import com.arcimage.app.ui.theme.ArcExpressiveMotion
 import com.arcimage.app.ui.util.arcFileDropTarget
 import com.arcimage.app.ui.util.arcHoverable
 import com.arcimage.app.ui.util.arcPointerContextActions
@@ -110,18 +119,16 @@ fun ArchiveManagerScreen(
     viewModel: ArchiveViewModel,
     triggerOpenArchivePicker: Boolean,
     onConsumedQuickLaunch: () -> Unit,
+    foldableState: FoldableLayoutState = rememberFoldableLayoutState(),
     shortcutEvents: Flow<ShortcutAction>? = null,
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val adaptiveInfo = currentWindowAdaptiveInfo()
-    val isCompactWidth =
-        adaptiveInfo.windowSizeClass.windowWidthSizeClass == WindowWidthSizeClass.COMPACT
     var isDragHovering by rememberSaveable { mutableStateOf(false) }
     var showDestinationPickerDialog by rememberSaveable { mutableStateOf(false) }
+    var showMobileInspectorSheet by rememberSaveable { mutableStateOf(false) }
 
-    // File & Folder Pickers
     val addFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -190,7 +197,6 @@ fun ArchiveManagerScreen(
         }
     }
 
-    // Handle Glance Desktop Widget quick-launch trigger
     LaunchedEffect(triggerOpenArchivePicker) {
         if (triggerOpenArchivePicker) {
             onConsumedQuickLaunch()
@@ -199,7 +205,6 @@ fun ArchiveManagerScreen(
         }
     }
 
-    // Handle global hardware keyboard shortcuts & interactive header shortcut bar
     LaunchedEffect(shortcutEvents) {
         shortcutEvents?.collect { action ->
             val current = viewModel.uiState.value
@@ -238,62 +243,123 @@ fun ArchiveManagerScreen(
                 onUrisDropped = { uris -> viewModel.handleDroppedOrSharedArchiveUris(uris) }
             )
     ) {
-        if (isCompactWidth) {
-            // Compact single-column layout: contents fill the main screen area
-            ArchiveCompactLayout(
-                uiState = uiState,
-                onSelectMode = { viewModel.setMode(it) },
-                onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
-                onAddFolder = { addFolderLauncher.launch(null) },
-                onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
-                onChooseDestination = requestDestinationPicker,
-                onSearchQueryChange = { viewModel.setSearchQuery(it) },
-                onSelectAll = { viewModel.selectAllInCurrentMode() },
-                onClearSelection = { viewModel.clearSelectionAndModals() },
-                onDeleteSelected = { viewModel.deleteSelectedItems() },
-                onToggleSource = { viewModel.toggleSourceSelection(it) },
-                onInspectSource = { viewModel.focusSourceItem(it) },
-                onRemoveSource = { viewModel.removeSourceItem(it) },
-                onToggleEntry = { viewModel.toggleEntrySelection(it) },
-                onInspectEntry = { viewModel.focusArchiveEntry(it) },
-                onExtractSingleEntry = { path ->
-                    viewModel.extractSpecificEntries(setOf(path))
-                },
-                onOpenCompressDialog = { viewModel.setCompressionDialogVisible(true) },
-                onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
-                onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
-                onDismissBanner = { viewModel.dismissBanner() }
-            )
-        } else {
-            // Medium / Expanded layout (Googlebook OS, Desktops, Tablets):
-            // - Left column: mode & actions at top-left, Compressed File Info on the BOTTOM-LEFT
-            // - Main screen (right, full height): Contents of the compressed file (or queued items)
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                ArchiveLeftSidebar(
+        when {
+            foldableState.isTabletopPosture -> {
+                // =====================================================================
+                // FOLDABLE TABLETOP POSTURE:
+                // Archive contents stage above the crease; tactile controls & metadata below
+                // =====================================================================
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(foldableState.hingeGutterHeight)
+                ) {
+                    ArchiveMainContentsArea(
+                        uiState = uiState,
+                        onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
+                        onAddFolder = { addFolderLauncher.launch(null) },
+                        onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
+                        onSearchQueryChange = { viewModel.setSearchQuery(it) },
+                        onSelectAll = { viewModel.selectAllInCurrentMode() },
+                        onClearSelection = { viewModel.clearSelectionAndModals() },
+                        onDeleteSelected = { viewModel.deleteSelectedItems() },
+                        onToggleSource = { viewModel.toggleSourceSelection(it) },
+                        onInspectSource = { viewModel.focusSourceItem(it) },
+                        onRemoveSource = { viewModel.removeSourceItem(it) },
+                        onToggleEntry = { viewModel.toggleEntrySelection(it) },
+                        onInspectEntry = { viewModel.focusArchiveEntry(it) },
+                        onExtractSingleEntry = { path -> viewModel.extractSpecificEntries(setOf(path)) },
+                        onOpenCompressDialog = { viewModel.setCompressionDialogVisible(true) },
+                        onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
+                        onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
+                        onDismissBanner = { viewModel.dismissBanner() },
+                        modifier = Modifier.weight(1.05f).fillMaxWidth()
+                    )
+
+                    ArchiveLeftSidebar(
+                        uiState = uiState,
+                        onSelectMode = { viewModel.setMode(it) },
+                        onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
+                        onAddFolder = { addFolderLauncher.launch(null) },
+                        onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
+                        onChooseDestination = requestDestinationPicker,
+                        onExtractFocused = { path -> viewModel.extractSpecificEntries(setOf(path)) },
+                        modifier = Modifier.weight(0.95f).fillMaxWidth()
+                    )
+                }
+            }
+
+            foldableState.supportsDualPane -> {
+                // =====================================================================
+                // UNFOLDED FOLDABLES, BOOK POSTURE & LARGE DISPLAYS:
+                // Hinge-safe left control + Archive Info column & right main explorer
+                // =====================================================================
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(foldableState.hingeGutterWidth)
+                ) {
+                    val sidebarModifier = if (foldableState.isBookPosture) {
+                        Modifier.weight(0.45f).fillMaxHeight()
+                    } else {
+                        Modifier.width(328.dp).fillMaxHeight()
+                    }
+                    val contentModifier = if (foldableState.isBookPosture) {
+                        Modifier.weight(0.55f).fillMaxHeight()
+                    } else {
+                        Modifier.weight(1f).fillMaxHeight()
+                    }
+
+                    ArchiveLeftSidebar(
+                        uiState = uiState,
+                        onSelectMode = { viewModel.setMode(it) },
+                        onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
+                        onAddFolder = { addFolderLauncher.launch(null) },
+                        onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
+                        onChooseDestination = requestDestinationPicker,
+                        onExtractFocused = { path -> viewModel.extractSpecificEntries(setOf(path)) },
+                        modifier = sidebarModifier
+                    )
+
+                    ArchiveMainContentsArea(
+                        uiState = uiState,
+                        onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
+                        onAddFolder = { addFolderLauncher.launch(null) },
+                        onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
+                        onSearchQueryChange = { viewModel.setSearchQuery(it) },
+                        onSelectAll = { viewModel.selectAllInCurrentMode() },
+                        onClearSelection = { viewModel.clearSelectionAndModals() },
+                        onDeleteSelected = { viewModel.deleteSelectedItems() },
+                        onToggleSource = { viewModel.toggleSourceSelection(it) },
+                        onInspectSource = { viewModel.focusSourceItem(it) },
+                        onRemoveSource = { viewModel.removeSourceItem(it) },
+                        onToggleEntry = { viewModel.toggleEntrySelection(it) },
+                        onInspectEntry = { viewModel.focusArchiveEntry(it) },
+                        onExtractSingleEntry = { path -> viewModel.extractSpecificEntries(setOf(path)) },
+                        onOpenCompressDialog = { viewModel.setCompressionDialogVisible(true) },
+                        onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
+                        onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
+                        onDismissBanner = { viewModel.dismissBanner() },
+                        modifier = contentModifier
+                    )
+                }
+            }
+
+            else -> {
+                // =====================================================================
+                // COMPACT PHONES:
+                // Connected M3 Expressive controls + tappable bottom sheet inspector
+                // =====================================================================
+                ArchiveCompactLayout(
                     uiState = uiState,
                     onSelectMode = { viewModel.setMode(it) },
                     onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
                     onAddFolder = { addFolderLauncher.launch(null) },
                     onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
                     onChooseDestination = requestDestinationPicker,
-                    onExtractFocused = { path ->
-                        viewModel.extractSpecificEntries(setOf(path))
-                    },
-                    modifier = Modifier
-                        .width(320.dp)
-                        .fillMaxHeight()
-                )
-
-                ArchiveMainContentsArea(
-                    uiState = uiState,
-                    onAddFiles = { addFilesLauncher.launch(arrayOf("*/*")) },
-                    onAddFolder = { addFolderLauncher.launch(null) },
-                    onOpenArchive = { openArchiveLauncher.launch(arrayOf("*/*")) },
+                    onOpenMobileInspector = { showMobileInspectorSheet = true },
                     onSearchQueryChange = { viewModel.setSearchQuery(it) },
                     onSelectAll = { viewModel.selectAllInCurrentMode() },
                     onClearSelection = { viewModel.clearSelectionAndModals() },
@@ -303,21 +369,36 @@ fun ArchiveManagerScreen(
                     onRemoveSource = { viewModel.removeSourceItem(it) },
                     onToggleEntry = { viewModel.toggleEntrySelection(it) },
                     onInspectEntry = { viewModel.focusArchiveEntry(it) },
-                    onExtractSingleEntry = { path ->
-                        viewModel.extractSpecificEntries(setOf(path))
-                    },
+                    onExtractSingleEntry = { path -> viewModel.extractSpecificEntries(setOf(path)) },
                     onOpenCompressDialog = { viewModel.setCompressionDialogVisible(true) },
                     onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
                     onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
-                    onDismissBanner = { viewModel.dismissBanner() },
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
+                    onDismissBanner = { viewModel.dismissBanner() }
                 )
             }
         }
 
         DropZoneOverlay(visible = isDragHovering)
+    }
+
+    if (showMobileInspectorSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMobileInspectorSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ) {
+            CompressedFileInfoCard(
+                uiState = uiState,
+                onExtractFocused = { path ->
+                    showMobileInspectorSheet = false
+                    viewModel.extractSpecificEntries(setOf(path))
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            )
+        }
     }
 
     if (showDestinationPickerDialog) {
@@ -337,7 +418,6 @@ fun ArchiveManagerScreen(
         )
     }
 
-    // Compression Dialog: asks for Destination Folder, Archive Name, and Archive Type
     if (uiState.showCompressionDialog) {
         CompressionSettingsDialog(
             initialConfig = uiState.compressionConfig,
@@ -374,9 +454,6 @@ fun ArchiveManagerScreen(
     }
 }
 
-// =============================================================================
-// Left Sidebar (Expanded / Googlebook OS): Controls at top-left, Archive Info on BOTTOM-LEFT
-// =============================================================================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveLeftSidebar(
@@ -395,7 +472,6 @@ private fun ArchiveLeftSidebar(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Top-left: Mode switcher & quick actions
         PillTabs(
             options = listOf(
                 stringResource(R.string.archive_mode_compress) to Icons.Rounded.Archive,
@@ -411,19 +487,18 @@ private fun ArchiveLeftSidebar(
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (isCompress) {
-                FilledTonalButton(onClick = onAddFiles, shape = CircleShape) {
-                    Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.archive_add_files))
-                }
-                FilledTonalButton(onClick = onAddFolder, shape = CircleShape) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.archive_add_folder))
-                }
+                ExpressiveSplitButton(
+                    text = stringResource(R.string.archive_add_files),
+                    leadingIcon = Icons.Rounded.NoteAdd,
+                    onPrimaryClick = onAddFiles,
+                    onTrailingClick = onAddFolder,
+                    trailingIcon = Icons.Rounded.CreateNewFolder,
+                    trailingContentDescription = stringResource(R.string.archive_add_folder),
+                    tonal = true
+                )
             } else {
                 FilledTonalButton(
                     onClick = onOpenArchive,
@@ -453,7 +528,6 @@ private fun ArchiveLeftSidebar(
             )
         }
 
-        // Push the Compressed File Info panel cleanly to the BOTTOM-LEFT
         Spacer(modifier = Modifier.weight(1f, fill = true))
 
         CompressedFileInfoCard(
@@ -464,11 +538,6 @@ private fun ArchiveLeftSidebar(
     }
 }
 
-/**
- * Bottom-left Archive Info panel: shows the metadata of the opened compressed file
- * (filename, format, packed size, unpacked total, space saved %, item count, encryption,
- * and currently focused entry), or queued compression summary in Compress mode.
- */
 @Composable
 private fun CompressedFileInfoCard(
     uiState: ArchiveUiState,
@@ -478,6 +547,7 @@ private fun CompressedFileInfoCard(
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shape = MaterialTheme.shapes.extraLarge,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = modifier
     ) {
         Column(
@@ -490,7 +560,7 @@ private fun CompressedFileInfoCard(
             Text(
                 text = stringResource(R.string.archive_info_title),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.Bold
             )
 
             if (uiState.mode == ArchiveWorkspaceMode.EXPLORE && uiState.archiveEntries.isNotEmpty()) {
@@ -500,12 +570,11 @@ private fun CompressedFileInfoCard(
                 val detectedFormat = ArchiveFormat.detectFromFileName(uiState.currentArchiveName)
                 val anyEncrypted = uiState.archiveEntries.any { it.isEncrypted }
 
-                // Brand gradient summary header for the compressed file
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(MaterialTheme.shapes.large)
-                        .background(ArcBrandGradient)
+                        .background(ArcExpressiveHeroGradient)
                         .padding(14.dp)
                 ) {
                     Row(
@@ -562,7 +631,6 @@ private fun CompressedFileInfoCard(
                     }
                 )
 
-                // Selected / Focused entry quick details
                 uiState.focusedArchiveEntry?.let { entry ->
                     HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                     Text(
@@ -638,6 +706,32 @@ private fun CompressedFileInfoCard(
 }
 
 @Composable
+private fun InspectorRow(
+    label: String,
+    value: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp)
+        )
+    }
+}
+
+@Composable
 private fun CompactStatTile(
     label: String,
     value: String,
@@ -670,9 +764,6 @@ private fun CompactStatTile(
     }
 }
 
-// =============================================================================
-// Main Screen Area: Archive Contents (or Queued Source Files) fill the main screen
-// =============================================================================
 @Composable
 private fun ArchiveMainContentsArea(
     uiState: ArchiveUiState,
@@ -726,7 +817,7 @@ private fun ArchiveMainContentsArea(
                     Text(
                         text = stringResource(R.string.files_items_count, uiState.sourceItems.size),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -744,7 +835,8 @@ private fun ArchiveMainContentsArea(
                         IconButton(onClick = onDeleteSelected) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = stringResource(R.string.action_remove_selected)
+                                contentDescription = stringResource(R.string.action_remove_selected),
+                                tint = MaterialTheme.colorScheme.error
                             )
                         }
                     }
@@ -759,7 +851,6 @@ private fun ArchiveMainContentsArea(
             }
         }
 
-        // Full-screen main contents container
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (isCompress) {
                 if (uiState.sourceItems.isEmpty()) {
@@ -775,8 +866,8 @@ private fun ArchiveMainContentsArea(
                 } else {
                     RoundedListContainer(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 84.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(uiState.sourceItems, key = { it.id }) { item ->
@@ -805,8 +896,8 @@ private fun ArchiveMainContentsArea(
                 } else {
                     RoundedListContainer(modifier = Modifier.fillMaxSize()) {
                         LazyColumn(
-                            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 84.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(uiState.filteredArchiveEntries, key = { it.path }) { entry ->
@@ -825,7 +916,6 @@ private fun ArchiveMainContentsArea(
                 }
             }
 
-            // Floating action pill anchored inside the main workspace
             if (isCompress && uiState.sourceItems.isNotEmpty()) {
                 FloatingActionPill(
                     modifier = Modifier
@@ -884,9 +974,6 @@ private fun ArchiveMainContentsArea(
     }
 }
 
-// =============================================================================
-// Compact Portrait Layout (Phones): Contents occupy the main screen immediately
-// =============================================================================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ArchiveCompactLayout(
@@ -896,6 +983,7 @@ private fun ArchiveCompactLayout(
     onAddFolder: () -> Unit,
     onOpenArchive: () -> Unit,
     onChooseDestination: () -> Unit,
+    onOpenMobileInspector: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onSelectAll: () -> Unit,
     onClearSelection: () -> Unit,
@@ -937,16 +1025,15 @@ private fun ArchiveCompactLayout(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (isCompress) {
-                FilledTonalButton(onClick = onAddFiles, shape = CircleShape) {
-                    Icon(Icons.Rounded.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.archive_add_files))
-                }
-                FilledTonalButton(onClick = onAddFolder, shape = CircleShape) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.archive_add_folder))
-                }
+                ExpressiveSplitButton(
+                    text = stringResource(R.string.archive_add_files),
+                    leadingIcon = Icons.Rounded.NoteAdd,
+                    onPrimaryClick = onAddFiles,
+                    onTrailingClick = onAddFolder,
+                    trailingIcon = Icons.Rounded.CreateNewFolder,
+                    trailingContentDescription = stringResource(R.string.archive_add_folder),
+                    tonal = true
+                )
             } else {
                 FilledTonalButton(onClick = onOpenArchive, shape = CircleShape) {
                     Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -972,7 +1059,6 @@ private fun ArchiveCompactLayout(
             )
         }
 
-        // Main contents area dominates the screen
         ArchiveMainContentsArea(
             uiState = uiState,
             onAddFiles = onAddFiles,
@@ -995,7 +1081,6 @@ private fun ArchiveCompactLayout(
             modifier = Modifier.weight(1f)
         )
 
-        // Compact bottom info strip when exploring an archive
         if (!isCompress && uiState.archiveEntries.isNotEmpty()) {
             val unpacked = uiState.archiveEntries.sumOf { it.uncompressedSize.coerceAtLeast(0L) }
             val packed = uiState.currentArchiveSizeBytes.takeIf { it > 0L }
@@ -1003,7 +1088,11 @@ private fun ArchiveCompactLayout(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.large)
+                    .clickable(onClick = onOpenMobileInspector)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1030,18 +1119,16 @@ private fun ArchiveCompactLayout(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = stringResource(R.string.archive_info_title),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
     }
-}
-
-/** Shared row chrome: rounded, tonal highlight for selection/hover/focus instead of outlined cards. */
-@Composable
-private fun rowBackground(isSelected: Boolean, isHovered: Boolean, isFocused: Boolean): Color = when {
-    isSelected -> MaterialTheme.colorScheme.secondaryContainer
-    isHovered || isFocused -> MaterialTheme.colorScheme.surfaceContainerHigh
-    else -> Color.Transparent
 }
 
 @Composable
@@ -1057,13 +1144,27 @@ private fun SourceItemRow(
     val (hoverSource, isHovered) = rememberArcHoverState()
     var menuOffset by remember { mutableStateOf<Offset?>(null) }
     val density = LocalDensity.current
+    val bg by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+            isHovered || isFocused -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> Color.Transparent
+        },
+        animationSpec = ArcExpressiveMotion.fastEffectsSpec(),
+        label = "sourceRowBg"
+    )
+    val radius by animateDpAsState(
+        targetValue = if (isSelected) 24.dp else 16.dp,
+        animationSpec = ArcExpressiveMotion.fastSpatialSpec(),
+        label = "sourceRowRadius"
+    )
 
     Box {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .background(rowBackground(isSelected, isHovered, isFocused))
+                .clip(RoundedCornerShape(radius))
+                .background(bg)
                 .arcHoverable(hoverSource)
                 .arcPointerContextActions(
                     key = item.id,
@@ -1078,7 +1179,10 @@ private fun SourceItemRow(
                 checked = isSelected,
                 onCheckedChange = { onToggleSelect() }
             )
-            FileKindTile(kind = DeviceFileRepository.classify(item.name, item.isDirectory))
+            FileKindTile(
+                kind = DeviceFileRepository.classify(item.name, item.isDirectory),
+                selected = isSelected
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = item.name,
@@ -1105,7 +1209,8 @@ private fun SourceItemRow(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { menuOffset = null },
-                offset = with(density) { DpOffset(pos.x.toDp(), 0.dp) }
+                offset = with(density) { DpOffset(pos.x.toDp(), 0.dp) },
+                shape = MaterialTheme.shapes.medium
             ) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.action_inspect)) },
@@ -1163,13 +1268,27 @@ private fun ArchiveEntryRow(
     val (hoverSource, isHovered) = rememberArcHoverState()
     var menuOffset by remember { mutableStateOf<Offset?>(null) }
     val density = LocalDensity.current
+    val bg by animateColorAsState(
+        targetValue = when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer
+            isHovered || isFocused -> MaterialTheme.colorScheme.surfaceContainerHigh
+            else -> Color.Transparent
+        },
+        animationSpec = ArcExpressiveMotion.fastEffectsSpec(),
+        label = "archiveRowBg"
+    )
+    val radius by animateDpAsState(
+        targetValue = if (isSelected) 24.dp else 16.dp,
+        animationSpec = ArcExpressiveMotion.fastSpatialSpec(),
+        label = "archiveRowRadius"
+    )
 
     Box {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium)
-                .background(rowBackground(isSelected, isHovered, isFocused))
+                .clip(RoundedCornerShape(radius))
+                .background(bg)
                 .arcHoverable(hoverSource)
                 .arcPointerContextActions(
                     key = entry.path,
@@ -1186,7 +1305,8 @@ private fun ArchiveEntryRow(
             )
             FileKindTile(
                 kind = DeviceFileRepository.classify(entry.name.ifBlank { entry.path }, entry.isDirectory),
-                size = 40.dp
+                size = 40.dp,
+                selected = isSelected
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -1232,7 +1352,8 @@ private fun ArchiveEntryRow(
             DropdownMenu(
                 expanded = true,
                 onDismissRequest = { menuOffset = null },
-                offset = with(density) { DpOffset(pos.x.toDp(), 0.dp) }
+                offset = with(density) { DpOffset(pos.x.toDp(), 0.dp) },
+                shape = MaterialTheme.shapes.medium
             ) {
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.action_inspect)) },
@@ -1273,32 +1394,6 @@ private fun ArchiveEntryRow(
                     }
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun InspectorRow(label: String, value: String) {
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }

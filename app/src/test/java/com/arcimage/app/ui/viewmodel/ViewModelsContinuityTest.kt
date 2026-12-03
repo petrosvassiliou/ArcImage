@@ -288,10 +288,11 @@ class ViewModelsContinuityTest {
     }
 
     @Test
-    fun `App opens on the real device Files browser with brand colours by default`() {
+    fun `App opens on the real device Files browser with Dynamic Color enabled by default`() {
         val vm = MainShellViewModel(SavedStateHandle())
         assertEquals(AppDestination.FILES, vm.uiState.value.activeDestination)
-        assertEquals(false, vm.uiState.value.useDynamicColor)
+        assertEquals(true, vm.uiState.value.useDynamicColor)
+        assertEquals(ThemePreference.SYSTEM, vm.uiState.value.themePreference)
         assertEquals(AppDestination.FILES, AppDestination.entries.first())
     }
 

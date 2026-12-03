@@ -1,9 +1,8 @@
 name: ArcImage Signed Release
 
 # Builds a signed, Play-ready Android App Bundle (.aab) plus signed APKs
-# (universal, arm64-v8a, x86_64 for Googlebook OS).
-#  - Push a tag like v1.2.0  -> builds and publishes a GitHub Release.
-#  - Run manually            -> builds and uploads the files as workflow artifacts only.
+# (universal, arm64-v8a, x86_64). Supports both stable tags (v2.0.0) and
+# pre-release beta/rc tags (v2.0.0-beta.1).
 
 on:
   push:
@@ -11,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Version name (e.g. 1.0.0)"
+        description: "Version name (e.g. 2.0.0-beta.1 or 2.0.0)"
         required: true
-        default: "1.0.0"
+        default: "2.0.0-beta.1"
 
 permissions:
   contents: write
@@ -36,14 +35,20 @@ jobs:
           else
             NAME="${{ github.event.inputs.version_name }}"
           fi
-          if ! echo "$NAME" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::Version '$NAME' must look like MAJOR.MINOR.PATCH"; exit 1
+          if ! echo "$NAME" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::Version '$NAME' must look like MAJOR.MINOR.PATCH or MAJOR.MINOR.PATCH-beta.N"; exit 1
           fi
-          IFS=. read -r MA MI PA <<< "$NAME"
+          BASE_VER="${NAME%%-*}"
+          IFS=. read -r MA MI PA <<< "$BASE_VER"
           CODE=$(( MA * 10000 + MI * 100 + PA ))
+          case "$NAME" in
+            *-*) IS_PRERELEASE="true" ;;
+            *)   IS_PRERELEASE="false" ;;
+          esac
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
-          echo "Building ArcImage $NAME (versionCode $CODE)"
+          echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Building ArcImage $NAME (versionCode $CODE, prerelease=$IS_PRERELEASE)"
 
       - name: Restore upload keystore from secrets
         env:
@@ -80,7 +85,6 @@ jobs:
         run: |
           set -e
           VERSION_ARGS="-PversionCode=${{ steps.version.outputs.code }} -PversionName=${{ steps.version.outputs.name }}"
-          # Separate invocations: ABI splits apply to APKs only (AGP can't bundle with splits on)
           gradle bundleRelease --stacktrace $VERSION_ARGS
           gradle assembleRelease --stacktrace $VERSION_ARGS
 
@@ -98,7 +102,7 @@ jobs:
           done
           jarsigner -verify app/build/outputs/bundle/release/app-release.aab > /dev/null
           cp app/build/outputs/bundle/release/app-release.aab "$OUT/ArcImage-$V.aab"
-          (cd "$OUT" && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd "$OUT" && sha256sum * > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt)
           echo "DIST_DIR=$OUT" >> "$GITHUB_ENV"
 
       - name: Upload signed artifacts
@@ -107,14 +111,24 @@ jobs:
           name: arcimage-release-${{ steps.version.outputs.name }}
           path: ${{ env.DIST_DIR }}/*
 
-      - name: Publish GitHub Release
+      - name: Publish or Update GitHub Release
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" "$DIST_DIR"/* \
-            --title "ArcImage ${{ steps.version.outputs.name }}" \
-            --generate-notes
+          PRERELEASE_ARG=""
+          if [ "${{ steps.version.outputs.prerelease }}" = "true" ]; then
+            PRERELEASE_ARG="--prerelease"
+          fi
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" "$DIST_DIR"/ArcImage-* "$DIST_DIR"/SHA256SUMS-android.txt --clobber
+          else
+            cp "$DIST_DIR/SHA256SUMS-android.txt" "$DIST_DIR/SHA256SUMS.txt"
+            gh release create "${GITHUB_REF_NAME}" "$DIST_DIR"/* \
+              --title "ArcImage ${{ steps.version.outputs.name }}" \
+              $PRERELEASE_ARG \
+              --generate-notes
+          fi
 
       - name: Remove keystore from runner
         if: always()

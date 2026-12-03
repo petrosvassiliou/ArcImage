@@ -31,7 +31,7 @@ data class ShellUiState(
     val activeDestination: AppDestination = AppDestination.FILES,
     val destinationBackStack: List<AppDestination> = emptyList(),
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
-    val useDynamicColor: Boolean = false,
+    val useDynamicColor: Boolean = true,
     val showLanguageDialog: Boolean = false,
     val currentLanguage: AppLanguage = AppLanguage.SYSTEM,
     val quickLaunchRequest: QuickLaunchAction? = null,
@@ -83,7 +83,7 @@ class MainShellViewModel(
         ?.let { runCatching { ThemePreference.valueOf(it) }.getOrNull() }
         ?: ThemePreference.SYSTEM
 
-    private val initialDynamic = savedStateHandle.get<Boolean>(KEY_DYNAMIC_COLOR) ?: false
+    private val initialDynamic = savedStateHandle.get<Boolean>(KEY_DYNAMIC_COLOR) ?: true
 
     private val _uiState = MutableStateFlow(
         ShellUiState(

@@ -4,13 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,16 +21,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.FileDownload
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -38,6 +41,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.arcimage.app.R
+import com.arcimage.app.ui.theme.ArcExpressiveMotion
 import com.arcimage.app.ui.viewmodel.UiBannerMessage
 
 @Composable
@@ -54,32 +60,33 @@ fun DropZoneOverlay(
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
+        enter = fadeIn(ArcExpressiveMotion.fastEffectsSpec()),
+        exit = fadeOut(ArcExpressiveMotion.fastEffectsSpec()),
         modifier = modifier
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.primaryContainer,
                 border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary),
-                tonalElevation = 8.dp
+                tonalElevation = 10.dp,
+                shadowElevation = 12.dp
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
+                    modifier = Modifier.padding(horizontal = 36.dp, vertical = 30.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.FileDownload,
+                        imageVector = Icons.Rounded.FileDownload,
                         contentDescription = null,
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(52.dp),
                         tint = MaterialTheme.colorScheme.primary
                     )
                     Text(
@@ -100,71 +107,91 @@ fun StatusBannerCard(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (banner == null) return
-    val context = LocalContext.current
-    val resolvedText = if (banner.formatArgs.isEmpty()) {
-        stringResource(banner.resId)
-    } else {
-        stringResource(banner.resId, *banner.formatArgs.toTypedArray())
-    }
-
-    val containerColor = if (banner.isError) {
-        MaterialTheme.colorScheme.errorContainer
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
-    }
-    val contentColor = if (banner.isError) {
-        MaterialTheme.colorScheme.onErrorContainer
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    }
-
-    Card(
+    AnimatedVisibility(
+        visible = banner != null,
+        enter = expandVertically(ArcExpressiveMotion.defaultSpatialSpec()) +
+            fadeIn(ArcExpressiveMotion.fastEffectsSpec()),
+        exit = shrinkVertically(ArcExpressiveMotion.fastSpatialSpec()) +
+            fadeOut(ArcExpressiveMotion.fastEffectsSpec()),
         modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = containerColor,
-            contentColor = contentColor
-        ),
-        shape = RoundedCornerShape(16.dp)
     ) {
-        Row(
+        if (banner == null) return@AnimatedVisibility
+        val context = LocalContext.current
+        val resolvedText = if (banner.formatArgs.isEmpty()) {
+            stringResource(banner.resId)
+        } else {
+            stringResource(banner.resId, *banner.formatArgs.toTypedArray())
+        }
+
+        val containerColor = if (banner.isError) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        }
+        val contentColor = if (banner.isError) {
+            MaterialTheme.colorScheme.onErrorContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
+
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(vertical = 4.dp),
+            color = containerColor,
+            contentColor = contentColor,
+            shape = RoundedCornerShape(22.dp),
+            border = BorderStroke(
+                1.dp,
+                if (banner.isError) {
+                    MaterialTheme.colorScheme.error.copy(alpha = 0.25f)
+                } else {
+                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
+                }
+            )
         ) {
-            Icon(
-                imageVector = if (banner.isError) Icons.Outlined.ErrorOutline else Icons.Outlined.CheckCircle,
-                contentDescription = null
-            )
-            Text(
-                text = resolvedText,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f)
-            )
-            if (banner.shareableUri != null) {
-                TextButton(
-                    onClick = { shareOutputUri(context, banner.shareableUri) }
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = if (banner.isError) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = resolvedText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                if (banner.shareableUri != null) {
+                    FilledTonalButton(
+                        onClick = { shareOutputUri(context, banner.shareableUri) },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.action_share),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(start = 6.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss) {
                     Icon(
-                        imageVector = Icons.Outlined.Share,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = stringResource(R.string.action_share),
-                        modifier = Modifier.padding(start = 6.dp)
+                        imageVector = Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.action_close)
                     )
                 }
-            }
-            IconButton(onClick = onDismiss) {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.action_close)
-                )
             }
         }
     }
@@ -179,6 +206,7 @@ fun DeterminateProgressDialog(
 ) {
     AlertDialog(
         onDismissRequest = { /* Prevent accidental dismiss while running; explicit Cancel available */ },
+        shape = MaterialTheme.shapes.extraLarge,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -190,12 +218,18 @@ fun DeterminateProgressDialog(
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f)
                 )
-                Text(
-                    text = "${(fraction * 100).toInt()}%",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                ) {
+                    Text(
+                        text = "${(fraction.coerceIn(0f, 1f) * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
             }
         },
         text = {
@@ -210,10 +244,12 @@ fun DeterminateProgressDialog(
                 Spacer(modifier = Modifier.height(16.dp))
                 LinearProgressIndicator(
                     progress = { fraction.coerceIn(0f, 1f) },
+                    strokeCap = StrokeCap.Round,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp),
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        .height(10.dp)
+                        .clip(CircleShape),
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                 )
             }
         },
