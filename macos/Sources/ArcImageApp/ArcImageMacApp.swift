@@ -1,9 +1,9 @@
 import AppKit
 import ArcImageCore
+import QuickLookUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-@main
 struct ArcImageMacApp: App {
     @NSApplicationDelegateAdaptor(ArcImageAppDelegate.self) private var appDelegate
     @State private var appState = MacAppState()
@@ -38,12 +38,8 @@ struct ArcImageMacApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
 
-                Button(appState.strings.quickLook) {
-                    if let first = appState.selectedFileEntries.first {
-                        appState.quickLookURL = first.url
-                    } else if let firstImg = appState.imageBatchItems.first {
-                        appState.quickLookURL = firstImg.actualOutputURL ?? firstImg.url
-                    }
+                Button("\(appState.strings.quickLook) (Space)") {
+                    _ = appState.toggleQuickLook()
                 }
                 .keyboardShortcut("y", modifiers: [.command])
             }
@@ -57,6 +53,11 @@ struct ArcImageMacApp: App {
                 }
 
                 Divider()
+
+                Button("Add Current Folder to Favorites") {
+                    appState.addFavoriteFolder(appState.currentDirectory)
+                }
+                .keyboardShortcut("d", modifiers: [.command, .control])
 
                 Button(appState.showInspector ? "Hide Inspector" : "Show Inspector") {
                     appState.showInspector.toggle()
@@ -111,6 +112,11 @@ struct ArcImageMacApp: App {
                 .keyboardShortcut("m", modifiers: [.command, .shift])
             }
         }
+
+        // Native macOS Settings window (`⌘,` / ArcImage -> Settings…)
+        Settings {
+            MacSettingsWindowView(state: appState)
+        }
     }
 
     @MainActor
@@ -126,24 +132,79 @@ struct ArcImageMacApp: App {
     }
 }
 
-// MARK: - AppKit Delegate & Finder Services Integration
+// MARK: - AppKit Delegate, Spacebar Quick Look & Finder Services Integration
 
 @MainActor
 final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
     private weak var boundState: MacAppState?
     private var pendingActions: [FinderIncomingAction] = []
     private var servicesProvider: ArcImageServicesProvider?
+    private var spaceKeyMonitor: Any?
 
     func bind(state: MacAppState) {
         self.boundState = state
+        installSpacebarQuickLookMonitorIfNeeded()
+        state.syncFinderQuickActions()
         for action in pendingActions {
             state.handleFinderAction(action)
         }
         pendingActions.removeAll()
     }
 
+    private func installSpacebarQuickLookMonitorIfNeeded() {
+        guard spaceKeyMonitor == nil else { return }
+        spaceKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let keyCode = event.keyCode
+            let isRepeat = event.isARepeat
+            let rawMods = event.modifierFlags.rawValue
+            let consumed = MainActor.assumeIsolated {
+                self.consumeSpacebarForQuickLook(keyCode: keyCode, isRepeat: isRepeat, rawModifiers: rawMods)
+            }
+            return consumed ? nil : event
+        }
+    }
+
+    private func consumeSpacebarForQuickLook(keyCode: UInt16, isRepeat: Bool, rawModifiers: UInt) -> Bool {
+        // Virtual keyCode 49 = Spacebar on macOS keyboards
+        guard keyCode == 49, !isRepeat else {
+            return false
+        }
+
+        let mods = NSEvent.ModifierFlags(rawValue: rawModifiers)
+        let blockingMods: NSEvent.ModifierFlags = [.command, .control, .option]
+        guard mods.intersection(blockingMods).isEmpty else {
+            return false
+        }
+
+        guard let state = boundState else {
+            return false
+        }
+
+        if state.showCompressionSheet || state.pendingPasswordArchiveURL != nil {
+            return false
+        }
+        if NSApp.keyWindow?.attachedSheet != nil {
+            return false
+        }
+
+        if let responder = NSApp.keyWindow?.firstResponder,
+           responder is NSTextView || responder is NSText {
+            return false
+        }
+
+        if QLPreviewPanel.sharedPreviewPanelExists(),
+           let panel = QLPreviewPanel.shared(),
+           panel.isVisible {
+            state.quickLookURL = nil
+            panel.orderOut(nil)
+            return true
+        }
+
+        return state.toggleQuickLook()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Default appearance to crisp Light Mode (.aqua) unless user previously chose Dark/System
         let savedRaw = UserDefaults.standard.string(forKey: MacAppState.appearanceDefaultsKey)
         let initialMode = savedRaw.flatMap(MacAppearanceMode.init(rawValue:)) ?? .light
         switch initialMode {
@@ -165,6 +226,10 @@ final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
 
         parseLaunchArguments()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        boundState?.clearQuickLookCache()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -213,7 +278,7 @@ final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Registers macOS Finder Services ("Compress with ArcImage", "Extract with ArcImage", "Resize & Convert Images with ArcImage").
+/// Registers macOS `NSServices` for Finder's Services menu (both interactive and 1-click image conversions).
 final class ArcImageServicesProvider: NSObject, @unchecked Sendable {
     private let onAction: @Sendable (FinderIncomingAction) -> Void
 
@@ -221,34 +286,58 @@ final class ArcImageServicesProvider: NSObject, @unchecked Sendable {
         self.onAction = onAction
     }
 
-    @objc func compressWithArcImage(
-        _ pboard: NSPasteboard,
-        userData: String?,
-        error: AutoreleasingUnsafeMutablePointer<NSString?>
-    ) {
+    @objc func compressWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = Self.readFileURLs(from: pboard)
         guard !urls.isEmpty else { return }
         onAction(.compress(urls))
     }
 
-    @objc func extractWithArcImage(
-        _ pboard: NSPasteboard,
-        userData: String?,
-        error: AutoreleasingUnsafeMutablePointer<NSString?>
-    ) {
+    @objc func extractWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = Self.readFileURLs(from: pboard)
         guard !urls.isEmpty else { return }
         onAction(.extract(urls))
     }
 
-    @objc func editImagesWithArcImage(
-        _ pboard: NSPasteboard,
-        userData: String?,
-        error: AutoreleasingUnsafeMutablePointer<NSString?>
-    ) {
+    @objc func editImagesWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         let urls = Self.readFileURLs(from: pboard)
         guard !urls.isEmpty else { return }
         onAction(.editImages(urls))
+    }
+
+    @objc func convertImageToJPGWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.readFileURLs(from: pboard)
+        guard !urls.isEmpty else { return }
+        FinderQuickActionsManager.performQuickImageOperation(mode: "jpg", urls: urls, revealInFinder: true)
+    }
+
+    @objc func convertImageToPNGWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.readFileURLs(from: pboard)
+        guard !urls.isEmpty else { return }
+        FinderQuickActionsManager.performQuickImageOperation(mode: "png", urls: urls, revealInFinder: true)
+    }
+
+    @objc func convertImageToHEICWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.readFileURLs(from: pboard)
+        guard !urls.isEmpty else { return }
+        FinderQuickActionsManager.performQuickImageOperation(mode: "heic", urls: urls, revealInFinder: true)
+    }
+
+    @objc func convertImageToWebPWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.readFileURLs(from: pboard)
+        guard !urls.isEmpty else { return }
+        FinderQuickActionsManager.performQuickImageOperation(mode: "webp", urls: urls, revealInFinder: true)
+    }
+
+    @objc func resizeImage50PercentWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.readFileURLs(from: pboard)
+        guard !urls.isEmpty else { return }
+        FinderQuickActionsManager.performQuickImageOperation(mode: "resize50", urls: urls, revealInFinder: true)
+    }
+
+    @objc func stripImageExifWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = Self.readFileURLs(from: pboard)
+        guard !urls.isEmpty else { return }
+        FinderQuickActionsManager.performQuickImageOperation(mode: "strip-exif", urls: urls, revealInFinder: true)
     }
 
     private static func readFileURLs(from pboard: NSPasteboard) -> [URL] {

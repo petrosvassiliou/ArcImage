@@ -14,7 +14,7 @@ public enum FinderIncomingAction: Sendable, Equatable {
 public final class MacAppState {
     private let userDefaults: UserDefaults
 
-    // MARK: - Shell & Appearance (Light Mode Default)
+    // MARK: - Shell & Persisted Settings (Light Mode Default)
     public var activeWorkspace: AppWorkspace = .files
     public var appearanceMode: MacAppearanceMode {
         didSet {
@@ -27,58 +27,192 @@ public final class MacAppState {
             userDefaults.set(language.rawValue, forKey: Self.languageDefaultsKey)
         }
     }
+    public var defaultStartupLocation: MacQuickLocation {
+        didSet {
+            userDefaults.set(defaultStartupLocation.rawValue, forKey: Self.startupLocationDefaultsKey)
+        }
+    }
+    public var defaultArchiveFormat: MacArchiveFormat {
+        didSet {
+            userDefaults.set(defaultArchiveFormat.rawValue, forKey: Self.defaultArchiveFormatKey)
+            compressionConfig.format = defaultArchiveFormat
+        }
+    }
+    public var defaultCompressionLevel: MacCompressionLevel {
+        didSet {
+            userDefaults.set(defaultCompressionLevel.rawValue, forKey: Self.defaultCompressionLevelKey)
+            compressionConfig.level = defaultCompressionLevel
+        }
+    }
+    public var revealAfterExtraction: Bool {
+        didSet {
+            userDefaults.set(revealAfterExtraction, forKey: Self.revealAfterExtractionKey)
+        }
+    }
+    public var defaultImageFormat: MacImageFormat {
+        didSet {
+            userDefaults.set(defaultImageFormat.rawValue, forKey: Self.defaultImageFormatKey)
+            imageConfig.outputFormat = defaultImageFormat
+        }
+    }
+    public var defaultImageQuality: Int {
+        didSet {
+            let clamped = max(1, min(100, defaultImageQuality))
+            userDefaults.set(clamped, forKey: Self.defaultImageQualityKey)
+            imageConfig.quality = clamped
+        }
+    }
+    public var defaultResizeMode: MacResizeMode {
+        didSet {
+            userDefaults.set(defaultResizeMode.rawValue, forKey: Self.defaultResizeModeKey)
+            imageConfig.resizeMode = defaultResizeMode
+        }
+    }
+    public var defaultPreserveExif: Bool {
+        didSet {
+            userDefaults.set(defaultPreserveExif, forKey: Self.defaultPreserveExifKey)
+            imageConfig.preserveExif = defaultPreserveExif
+        }
+    }
+
     public var strings: ArcStrings { ArcStrings(language: language) }
-    public var showInspector: Bool = true
+    public var showInspector: Bool {
+        didSet {
+            userDefaults.set(showInspector, forKey: Self.showInspectorDefaultsKey)
+        }
+    }
     public var quickLookURL: URL?
     public var statusMessage: String?
     public var isStatusError: Bool = false
     public var statusRevealURL: URL?
 
-    // MARK: - Files Browser State
+    // MARK: - Files Browser & Editable Sidebar Favorites State
+    public var sidebarFavorites: [MacSidebarFavorite] {
+        didSet {
+            if let encoded = try? JSONEncoder().encode(sidebarFavorites) {
+                userDefaults.set(encoded, forKey: Self.sidebarFavoritesDefaultsKey)
+            }
+        }
+    }
+    public var enabledFinderQuickActions: Set<FinderQuickActionKind> {
+        didSet {
+            let raw = enabledFinderQuickActions.map(\.rawValue).sorted()
+            userDefaults.set(raw, forKey: Self.finderQuickActionsDefaultsKey)
+        }
+    }
     public var volumes: [MacFileService.VolumeRoot] = []
     public var currentDirectory: URL
     public var directoryHistory: [URL] = []
     public var fileEntries: [MacFileEntry] = []
-    public var selectedFileIDs: Set<String> = []
+    public var selectedFileIDs: Set<String> = [] {
+        didSet {
+            if quickLookURL != nil, activeWorkspace == .files, let next = selectedFileEntries.first?.url {
+                quickLookURL = next
+            }
+        }
+    }
     public var fileSearchQuery: String = ""
-    public var fileSortOrder: MacSortOrder = .name {
-        didSet { reloadCurrentDirectory() }
+    public var fileSortOrder: MacSortOrder {
+        didSet {
+            userDefaults.set(fileSortOrder.rawValue, forKey: Self.fileSortDefaultsKey)
+            reloadCurrentDirectory()
+        }
     }
-    public var showHiddenFiles: Bool = false {
-        didSet { reloadCurrentDirectory() }
+    public var showHiddenFiles: Bool {
+        didSet {
+            userDefaults.set(showHiddenFiles, forKey: Self.showHiddenDefaultsKey)
+            reloadCurrentDirectory()
+        }
     }
-    public var filesGridView: Bool = true
+    public var filesGridView: Bool {
+        didSet {
+            userDefaults.set(filesGridView, forKey: Self.filesGridViewDefaultsKey)
+        }
+    }
 
     // MARK: - Archive Manager State
     public var archiveMode: MacArchiveWorkspaceMode = .compress
     public var sourceURLsToCompress: [URL] = []
-    public var selectedCompressPaths: Set<String> = []
-    public var compressionConfig = MacCompressionConfig()
+    public var selectedCompressPaths: Set<String> = [] {
+        didSet {
+            if quickLookURL != nil,
+               activeWorkspace == .archiveManager,
+               archiveMode == .compress,
+               let selected = sourceURLsToCompress.first(where: { selectedCompressPaths.contains($0.path) }) {
+                quickLookURL = selected
+            }
+        }
+    }
+    public var compressionConfig: MacCompressionConfig
     public var showCompressionSheet: Bool = false
 
     public var currentArchiveURL: URL?
     public var archiveEntries: [MacArchiveEntry] = []
-    public var selectedArchiveEntryPaths: Set<String> = []
+    public var selectedArchiveEntryPaths: Set<String> = [] {
+        didSet {
+            if quickLookURL != nil,
+               activeWorkspace == .archiveManager,
+               archiveMode == .explore,
+               selectedArchiveEntryPaths != oldValue,
+               !selectedArchiveEntryPaths.isEmpty {
+                previewArchiveEntry(selectedArchiveEntryPaths.first)
+            }
+        }
+    }
     public var archiveSearchQuery: String = ""
     public var archiveDestinationDirectory: URL
     public var pendingPasswordArchiveURL: URL?
     public var pendingPasswordForExtraction: Bool = false
+    public var pendingPasswordQuickLookEntryPath: String?
     public var passwordErrorText: String?
     public var isArchiveBusy: Bool = false
+    private var unlockedArchivePassword: String?
 
     // MARK: - Image Studio State
     public var imageBatchItems: [MacImageBatchItem] = []
-    public var selectedImageIDs: Set<String> = []
-    public var imageConfig = MacImageProcessConfig()
+    public var selectedImageIDs: Set<String> = [] {
+        didSet {
+            if quickLookURL != nil,
+               activeWorkspace == .imageStudio,
+               let item = imageBatchItems.first(where: { selectedImageIDs.contains($0.id) }) {
+                quickLookURL = item.actualOutputURL ?? item.url
+            }
+        }
+    }
+    public var imageConfig: MacImageProcessConfig
     public var imageDestinationDirectory: URL
     public var isImageBatchBusy: Bool = false
     public var imageProgressFraction: Double = 0.0
 
+    // MARK: - UserDefaults Keys
     public static let appearanceDefaultsKey = "arcimage.macos.appearance"
     public static let languageDefaultsKey = "arcimage.macos.language"
+    public static let startupLocationDefaultsKey = "arcimage.macos.startupLocation"
+    public static let showInspectorDefaultsKey = "arcimage.macos.showInspector"
+    public static let filesGridViewDefaultsKey = "arcimage.macos.filesGridView"
+    public static let fileSortDefaultsKey = "arcimage.macos.fileSortOrder"
+    public static let showHiddenDefaultsKey = "arcimage.macos.showHiddenFiles"
+    public static let defaultArchiveFormatKey = "arcimage.macos.defaultArchiveFormat"
+    public static let defaultCompressionLevelKey = "arcimage.macos.defaultCompressionLevel"
+    public static let revealAfterExtractionKey = "arcimage.macos.revealAfterExtraction"
+    public static let defaultImageFormatKey = "arcimage.macos.defaultImageFormat"
+    public static let defaultImageQualityKey = "arcimage.macos.defaultImageQuality"
+    public static let defaultResizeModeKey = "arcimage.macos.defaultResizeMode"
+    public static let defaultPreserveExifKey = "arcimage.macos.defaultPreserveExif"
+    public static let sidebarFavoritesDefaultsKey = "arcimage.macos.sidebarFavorites"
+    public static let finderQuickActionsDefaultsKey = "arcimage.macos.finderQuickActions"
 
-    public init(userDefaults: UserDefaults = .standard, initialDirectory: URL? = nil) {
+    public let quickLookCacheDirectory: URL
+
+    public init(
+        userDefaults: UserDefaults = .standard,
+        initialDirectory: URL? = nil,
+        quickLookCacheDirectory: URL? = nil
+    ) {
         self.userDefaults = userDefaults
+        self.quickLookCacheDirectory = quickLookCacheDirectory
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("arcimage_quicklook_cache", isDirectory: true)
+
         if let rawAppearance = userDefaults.string(forKey: Self.appearanceDefaultsKey),
            let savedMode = MacAppearanceMode(rawValue: rawAppearance) {
             self.appearanceMode = savedMode
@@ -94,9 +228,76 @@ public final class MacAppState {
             self.language = .en
         }
 
+        let startupLoc = userDefaults.string(forKey: Self.startupLocationDefaultsKey)
+            .flatMap(MacQuickLocation.init(rawValue:)) ?? .downloads
+        self.defaultStartupLocation = startupLoc
+
+        let savedInspector = userDefaults.object(forKey: Self.showInspectorDefaultsKey) as? Bool ?? true
+        self.showInspector = savedInspector
+
+        let savedGrid = userDefaults.object(forKey: Self.filesGridViewDefaultsKey) as? Bool ?? true
+        self.filesGridView = savedGrid
+
+        let savedSort = userDefaults.string(forKey: Self.fileSortDefaultsKey)
+            .flatMap(MacSortOrder.init(rawValue:)) ?? .name
+        self.fileSortOrder = savedSort
+
+        let savedHidden = userDefaults.object(forKey: Self.showHiddenDefaultsKey) as? Bool ?? false
+        self.showHiddenFiles = savedHidden
+
+        let savedArcFmt = userDefaults.string(forKey: Self.defaultArchiveFormatKey)
+            .flatMap(MacArchiveFormat.init(rawValue:))
+            .flatMap { $0.isCompressible ? $0 : nil } ?? .zip
+        self.defaultArchiveFormat = savedArcFmt
+
+        let savedArcLvl = userDefaults.string(forKey: Self.defaultCompressionLevelKey)
+            .flatMap(MacCompressionLevel.init(rawValue:)) ?? .normal
+        self.defaultCompressionLevel = savedArcLvl
+
+        self.revealAfterExtraction = userDefaults.object(forKey: Self.revealAfterExtractionKey) as? Bool ?? false
+
+        let savedImgFmt = userDefaults.string(forKey: Self.defaultImageFormatKey)
+            .flatMap(MacImageFormat.init(rawValue:)) ?? .jpeg
+        self.defaultImageFormat = savedImgFmt
+
+        let savedQuality = (userDefaults.object(forKey: Self.defaultImageQualityKey) as? Int) ?? 85
+        self.defaultImageQuality = max(1, min(100, savedQuality))
+
+        let savedResize = userDefaults.string(forKey: Self.defaultResizeModeKey)
+            .flatMap(MacResizeMode.init(rawValue:)) ?? .percent50
+        self.defaultResizeMode = savedResize
+
+        let savedExif = userDefaults.object(forKey: Self.defaultPreserveExifKey) as? Bool ?? true
+        self.defaultPreserveExif = savedExif
+
+        if let favData = userDefaults.data(forKey: Self.sidebarFavoritesDefaultsKey),
+           let decodedFavs = try? JSONDecoder().decode([MacSidebarFavorite].self, from: favData) {
+            self.sidebarFavorites = decodedFavs
+        } else {
+            self.sidebarFavorites = MacQuickLocation.defaultSidebarLocations.map(MacSidebarFavorite.fromQuickLocation)
+        }
+
+        if let savedActionStrings = userDefaults.stringArray(forKey: Self.finderQuickActionsDefaultsKey) {
+            self.enabledFinderQuickActions = Set(savedActionStrings.compactMap(FinderQuickActionKind.init(rawValue:)))
+        } else {
+            self.enabledFinderQuickActions = Set(FinderQuickActionKind.allCases)
+        }
+
+        self.compressionConfig = MacCompressionConfig(
+            archiveBaseName: "Archive",
+            format: savedArcFmt,
+            level: savedArcLvl
+        )
+        self.imageConfig = MacImageProcessConfig(
+            resizeMode: savedResize,
+            quality: max(1, min(100, savedQuality)),
+            outputFormat: savedImgFmt,
+            preserveExif: savedExif
+        )
+
         let downloads = MacQuickLocation.downloads.url
         let pictures = MacQuickLocation.pictures.url
-        self.currentDirectory = (initialDirectory ?? downloads).standardizedFileURL
+        self.currentDirectory = (initialDirectory ?? startupLoc.url).standardizedFileURL
         self.archiveDestinationDirectory = downloads.standardizedFileURL
         self.imageDestinationDirectory = pictures.standardizedFileURL
         self.volumes = MacFileService.mountedVolumes()
@@ -220,8 +421,7 @@ public final class MacAppState {
         case .autoRoute(let urls):
             let clean = urls.map(\.standardizedFileURL)
             guard !clean.isEmpty else { return }
-            if clean.count == 1, let fmt = MacArchiveFormat.detect(fileName: clean[0].lastPathComponent) {
-                _ = fmt
+            if clean.count == 1, MacArchiveFormat.detect(fileName: clean[0].lastPathComponent) != nil {
                 openArchiveForExploration(clean[0])
             } else if clean.allSatisfy({ MacImageFormat.isSupportedInput(fileName: $0.lastPathComponent) }) {
                 routeImagesToStudio(clean)
@@ -242,11 +442,18 @@ public final class MacAppState {
         return archiveEntries.filter { $0.path.localizedCaseInsensitiveContains(q) }
     }
 
+    public var selectedArchiveEntry: MacArchiveEntry? {
+        guard let firstPath = selectedArchiveEntryPaths.first else { return nil }
+        return archiveEntries.first { $0.path == firstPath }
+    }
+
     public func prepareCompression(from urls: [URL]) {
         let clean = urls.map(\.standardizedFileURL)
         guard !clean.isEmpty else { return }
         activeWorkspace = .archiveManager
         archiveMode = .compress
+        compressionConfig.format = defaultArchiveFormat
+        compressionConfig.level = defaultCompressionLevel
         addSourcesToCompress(clean)
         if let first = clean.first {
             archiveDestinationDirectory = first.deletingLastPathComponent()
@@ -265,6 +472,12 @@ public final class MacAppState {
 
     public func openArchiveForExploration(_ url: URL, password: String? = nil, autoExtractAll: Bool = false) {
         let std = url.standardizedFileURL
+        if currentArchiveURL != std {
+            unlockedArchivePassword = nil
+        }
+        if let password, !password.isEmpty {
+            unlockedArchivePassword = password
+        }
         activeWorkspace = .archiveManager
         archiveMode = .explore
         currentArchiveURL = std
@@ -279,6 +492,7 @@ public final class MacAppState {
                 }.value
                 self.archiveEntries = inspected
                 self.pendingPasswordArchiveURL = nil
+                self.pendingPasswordQuickLookEntryPath = nil
                 self.passwordErrorText = nil
                 self.isArchiveBusy = false
                 if autoExtractAll {
@@ -288,6 +502,7 @@ public final class MacAppState {
                 self.isArchiveBusy = false
                 self.pendingPasswordArchiveURL = std
                 self.pendingPasswordForExtraction = autoExtractAll
+                self.pendingPasswordQuickLookEntryPath = nil
                 self.passwordErrorText = nil
             } catch MacArchiveError.invalidPassword {
                 self.isArchiveBusy = false
@@ -335,6 +550,7 @@ public final class MacAppState {
 
     public func extractCurrentArchive(onlySelected: Bool, password: String? = nil) {
         guard let archiveURL = currentArchiveURL else { return }
+        let effectivePassword = password ?? unlockedArchivePassword
         let dest = archiveDestinationDirectory
         let selection: Set<String>? = onlySelected && !selectedArchiveEntryPaths.isEmpty ? selectedArchiveEntryPaths : nil
         isArchiveBusy = true
@@ -346,18 +562,26 @@ public final class MacAppState {
                         at: archiveURL,
                         to: dest,
                         selectedPaths: selection,
-                        password: password
+                        password: effectivePassword
                     )
                 }.value
+                if let effectivePassword, !effectivePassword.isEmpty {
+                    self.unlockedArchivePassword = effectivePassword
+                }
                 self.isArchiveBusy = false
                 self.pendingPasswordArchiveURL = nil
+                self.pendingPasswordQuickLookEntryPath = nil
                 self.passwordErrorText = nil
                 self.postStatus("Extracted to \(extractedURL.lastPathComponent)", isError: false, revealURL: extractedURL)
                 self.reloadCurrentDirectory()
+                if self.revealAfterExtraction {
+                    MacFileService.revealInFinder([extractedURL])
+                }
             } catch MacArchiveError.passwordRequired {
                 self.isArchiveBusy = false
                 self.pendingPasswordArchiveURL = archiveURL
                 self.pendingPasswordForExtraction = true
+                self.pendingPasswordQuickLookEntryPath = nil
                 self.passwordErrorText = nil
             } catch MacArchiveError.invalidPassword {
                 self.isArchiveBusy = false
@@ -373,6 +597,11 @@ public final class MacAppState {
 
     public func submitArchivePassword(_ password: String) {
         guard let url = pendingPasswordArchiveURL else { return }
+        if let qlPath = pendingPasswordQuickLookEntryPath {
+            unlockedArchivePassword = password
+            _ = previewArchiveEntry(qlPath, passwordOverride: password)
+            return
+        }
         if pendingPasswordForExtraction {
             extractCurrentArchive(onlySelected: !selectedArchiveEntryPaths.isEmpty, password: password)
         } else {
@@ -471,5 +700,332 @@ public final class MacAppState {
         self.statusMessage = message
         self.isStatusError = isError
         self.statusRevealURL = revealURL
+    }
+
+    // MARK: - Spacebar & Inside-Archive Quick Look Support
+
+    /// Candidate URLs in the current workspace so Quick Look supports arrow-key scrubbing once opened.
+    public var quickLookCollection: [URL] {
+        switch activeWorkspace {
+        case .files:
+            let urls = filteredFileEntries.map(\.url)
+            if let current = quickLookURL, !urls.contains(current) {
+                return [current] + urls
+            }
+            return urls
+
+        case .imageStudio:
+            let urls = imageBatchItems.map { $0.actualOutputURL ?? $0.url }
+            if let current = quickLookURL, !urls.contains(current) {
+                return [current] + urls
+            }
+            return urls
+
+        case .archiveManager:
+            if archiveMode == .compress {
+                let urls = sourceURLsToCompress
+                if let current = quickLookURL, !urls.contains(current) {
+                    return [current] + urls
+                }
+                return urls
+            } else {
+                return quickLookURL.map { [$0] } ?? []
+            }
+        }
+    }
+
+    /// Previews a file inside the currently opened compressed archive using Quick Look.
+    /// Prompts for the archive password automatically when the entry is encrypted and not yet unlocked.
+    @discardableResult
+    public func previewArchiveEntry(_ explicitEntryPath: String? = nil, passwordOverride: String? = nil) -> Bool {
+        guard let archiveURL = currentArchiveURL else { return false }
+
+        let chosenPath = explicitEntryPath
+            ?? selectedArchiveEntryPaths.first
+            ?? filteredArchiveEntries.first(where: { !$0.isDirectory })?.path
+
+        guard let chosenPath else {
+            quickLookURL = archiveURL
+            return true
+        }
+
+        // If the selected entry is a folder inside the archive, resolve its first child file if available
+        let resolvedEntry: MacArchiveEntry?
+        if let exact = archiveEntries.first(where: { $0.path == chosenPath }), !exact.isDirectory {
+            resolvedEntry = exact
+        } else {
+            let prefix = chosenPath.hasSuffix("/") ? chosenPath : chosenPath + "/"
+            resolvedEntry = archiveEntries.first(where: { !$0.isDirectory && $0.path.hasPrefix(prefix) })
+        }
+
+        guard let targetEntry = resolvedEntry else {
+            quickLookURL = archiveURL
+            return true
+        }
+
+        let effectivePassword = passwordOverride ?? unlockedArchivePassword
+        if targetEntry.isEncrypted && (effectivePassword == nil || effectivePassword?.isEmpty == true) {
+            pendingPasswordArchiveURL = archiveURL
+            pendingPasswordForExtraction = false
+            pendingPasswordQuickLookEntryPath = targetEntry.path
+            passwordErrorText = nil
+            return true
+        }
+
+        do {
+            let previewURL = try MacArchiveService.extractEntryForQuickLook(
+                at: archiveURL,
+                entryPath: targetEntry.path,
+                password: effectivePassword,
+                cacheRoot: quickLookCacheDirectory
+            )
+            if let effectivePassword, !effectivePassword.isEmpty {
+                unlockedArchivePassword = effectivePassword
+            }
+            pendingPasswordArchiveURL = nil
+            pendingPasswordQuickLookEntryPath = nil
+            passwordErrorText = nil
+            quickLookURL = previewURL
+            return true
+        } catch MacArchiveError.passwordRequired {
+            pendingPasswordArchiveURL = archiveURL
+            pendingPasswordForExtraction = false
+            pendingPasswordQuickLookEntryPath = targetEntry.path
+            passwordErrorText = nil
+            return true
+        } catch MacArchiveError.invalidPassword {
+            pendingPasswordArchiveURL = archiveURL
+            pendingPasswordForExtraction = false
+            pendingPasswordQuickLookEntryPath = targetEntry.path
+            passwordErrorText = MacArchiveError.invalidPassword.errorDescription
+            return true
+        } catch {
+            postStatus(error.localizedDescription, isError: true)
+            return false
+        }
+    }
+
+    /// Toggles Quick Look on Spacebar press or `⌘Y`. Returns `true` if handled.
+    @discardableResult
+    public func toggleQuickLook() -> Bool {
+        if quickLookURL != nil {
+            quickLookURL = nil
+            return true
+        }
+
+        switch activeWorkspace {
+        case .files:
+            guard let target = selectedFileEntries.first?.url else { return false }
+            quickLookURL = target
+            return true
+
+        case .imageStudio:
+            if let selected = imageBatchItems.first(where: { selectedImageIDs.contains($0.id) }) {
+                quickLookURL = selected.actualOutputURL ?? selected.url
+                return true
+            }
+            if let first = imageBatchItems.first {
+                quickLookURL = first.actualOutputURL ?? first.url
+                return true
+            }
+            return false
+
+        case .archiveManager:
+            if archiveMode == .compress {
+                if let selected = sourceURLsToCompress.first(where: { selectedCompressPaths.contains($0.path) }) {
+                    quickLookURL = selected
+                    return true
+                }
+                if let first = sourceURLsToCompress.first {
+                    quickLookURL = first
+                    return true
+                }
+                return false
+            } else {
+                return previewArchiveEntry()
+            }
+        }
+    }
+
+    public func quickLookCacheSizeBytes() -> Int64 {
+        MacFileService.recursiveFileSize(at: quickLookCacheDirectory)
+    }
+
+    public func clearQuickLookCache() {
+        try? FileManager.default.removeItem(at: quickLookCacheDirectory)
+    }
+
+    // MARK: - Sidebar Favorites Editing & Drag-and-Drop
+
+    public func isFavorite(_ url: URL) -> Bool {
+        let stdPath = url.standardizedFileURL.path
+        return sidebarFavorites.contains { $0.standardizedPath == stdPath }
+    }
+
+    @discardableResult
+    public func addFavoriteFolder(
+        _ url: URL,
+        at insertionIndex: Int? = nil,
+        customTitle: String? = nil,
+        customSymbol: String? = nil
+    ) -> Bool {
+        let std = url.standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: std.path, isDirectory: &isDir), isDir.boolValue else {
+            return false
+        }
+
+        if let existingIdx = sidebarFavorites.firstIndex(where: { $0.standardizedPath == std.path }) {
+            if let insertionIndex {
+                moveSidebarFavorites(fromOffsets: IndexSet(integer: existingIdx), toOffset: insertionIndex)
+            }
+            return true
+        }
+
+        let fav = MacSidebarFavorite.fromFolderURL(std, customTitle: customTitle, customSymbol: customSymbol)
+        if let insertionIndex {
+            let clamped = max(0, min(sidebarFavorites.count, insertionIndex))
+            sidebarFavorites.insert(fav, at: clamped)
+        } else {
+            sidebarFavorites.append(fav)
+        }
+        return true
+    }
+
+    public func removeFavorite(id: String) {
+        sidebarFavorites.removeAll { $0.id == id }
+    }
+
+    public func renameFavorite(id: String, newTitle: String?, newSymbol: String? = nil) {
+        guard let idx = sidebarFavorites.firstIndex(where: { $0.id == id }) else { return }
+        let trimmed = newTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        sidebarFavorites[idx].customTitle = (trimmed?.isEmpty == true) ? nil : trimmed
+        if let newSymbol {
+            sidebarFavorites[idx].customSymbol = newSymbol.isEmpty ? nil : newSymbol
+        }
+    }
+
+    public func moveSidebarFavorites(fromOffsets source: IndexSet, toOffset destination: Int) {
+        var updated = sidebarFavorites
+        let moving = source.map { updated[$0] }
+        for idx in source.sorted(by: >) {
+            updated.remove(at: idx)
+        }
+        let adjustedDest = destination - source.filter { $0 < destination }.count
+        let clampedDest = max(0, min(updated.count, adjustedDest))
+        updated.insert(contentsOf: moving, at: clampedDest)
+        sidebarFavorites = updated
+    }
+
+    public func moveFavoriteStep(id: String, delta: Int) {
+        guard let idx = sidebarFavorites.firstIndex(where: { $0.id == id }) else { return }
+        let target = idx + delta
+        guard target >= 0 && target < sidebarFavorites.count else { return }
+        var updated = sidebarFavorites
+        let item = updated.remove(at: idx)
+        updated.insert(item, at: target)
+        sidebarFavorites = updated
+    }
+
+    public func isBuiltInLocationPinned(_ location: MacQuickLocation) -> Bool {
+        let path = location.url.standardizedFileURL.path
+        return sidebarFavorites.contains { $0.standardizedPath == path }
+    }
+
+    public func setBuiltInLocationPinned(_ location: MacQuickLocation, pinned: Bool) {
+        let path = location.url.standardizedFileURL.path
+        if pinned {
+            if !isBuiltInLocationPinned(location) {
+                sidebarFavorites.append(MacSidebarFavorite.fromQuickLocation(location))
+            }
+        } else {
+            sidebarFavorites.removeAll { $0.standardizedPath == path }
+        }
+    }
+
+    public func resetDefaultFavorites() {
+        sidebarFavorites = MacQuickLocation.defaultSidebarLocations.map(MacSidebarFavorite.fromQuickLocation)
+    }
+
+    /// Handles dropping URLs onto the Favorites section or onto a specific Favorite row:
+    /// - Directories are pinned into Favorites (or reordered if already in Favorites).
+    /// - Files dropped onto a specific `targetFavorite` folder are copied safely into that folder.
+    @discardableResult
+    public func handleURLDropOnFavorites(
+        _ urls: [URL],
+        at insertionIndex: Int? = nil,
+        onto targetFavorite: MacSidebarFavorite? = nil
+    ) -> Bool {
+        let clean = urls.map(\.standardizedFileURL)
+        guard !clean.isEmpty else { return false }
+
+        let fm = FileManager.default
+        var directories: [URL] = []
+        var regularFiles: [URL] = []
+
+        for url in clean {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: url.path, isDirectory: &isDir) {
+                if isDir.boolValue {
+                    directories.append(url)
+                } else {
+                    regularFiles.append(url)
+                }
+            }
+        }
+
+        var handled = false
+        var nextIndex = insertionIndex
+        for dir in directories {
+            if addFavoriteFolder(dir, at: nextIndex) {
+                handled = true
+                if let currentIdx = nextIndex {
+                    nextIndex = currentIdx + 1
+                }
+            }
+        }
+
+        if !regularFiles.isEmpty, let targetFavorite {
+            do {
+                let copied = try MacFileService.copyItems(regularFiles, into: targetFavorite.url)
+                if !copied.isEmpty {
+                    postStatus(
+                        "Copied \(copied.count) file(s) to \(targetFavorite.displayTitle(using: strings))",
+                        isError: false,
+                        revealURL: copied.first
+                    )
+                    if currentDirectory == targetFavorite.url {
+                        reloadCurrentDirectory()
+                    }
+                    handled = true
+                }
+            } catch {
+                postStatus(error.localizedDescription, isError: true)
+            }
+        }
+
+        return handled
+    }
+
+    // MARK: - Finder Right-Click Quick Actions Sync
+
+    public func setFinderQuickActionEnabled(_ kind: FinderQuickActionKind, enabled: Bool, servicesDirectory: URL? = nil) {
+        if enabled {
+            enabledFinderQuickActions.insert(kind)
+        } else {
+            enabledFinderQuickActions.remove(kind)
+        }
+        syncFinderQuickActions(servicesDirectory: servicesDirectory)
+    }
+
+    public func syncFinderQuickActions(servicesDirectory: URL? = nil) {
+        do {
+            try FinderQuickActionsManager.syncQuickActions(
+                enabled: enabledFinderQuickActions,
+                servicesDirectory: servicesDirectory ?? FinderQuickActionsManager.defaultServicesDirectory
+            )
+        } catch {
+            postStatus(error.localizedDescription, isError: true)
+        }
     }
 }

@@ -11,7 +11,7 @@ struct MacMainWindowView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView(state: state)
-                .navigationSplitViewColumnWidth(min: 210, ideal: 235, max: 290)
+                .navigationSplitViewColumnWidth(min: 215, ideal: 240, max: 300)
         } detail: {
             ZStack(alignment: .top) {
                 LiquidGlassBackdrop()
@@ -121,6 +121,14 @@ struct MacMainWindowView: View {
                     .help(state.strings.revealInFinder)
                 }
 
+                // Quick Look Toolbar Button (Spacebar hint)
+                Button {
+                    _ = state.toggleQuickLook()
+                } label: {
+                    Label(state.strings.quickLook, systemImage: "eye")
+                }
+                .help("\(state.strings.quickLook) (Space)")
+
                 // Light / Dark / System Appearance Menu (Light is default)
                 Menu {
                     ForEach(MacAppearanceMode.allCases) { mode in
@@ -152,15 +160,20 @@ struct MacMainWindowView: View {
                 }
                 .help("Application Language")
 
+                SettingsLink {
+                    Label("Settings…", systemImage: "gearshape")
+                }
+                .help("Settings (⌘,)")
+
                 Button {
                     state.showInspector.toggle()
                 } label: {
                     Label("Inspector", systemImage: "sidebar.trailing")
                 }
-                .help("Toggle Inspector")
+                .help("Toggle Inspector (⌥⌘I)")
             }
         }
-        .quickLookPreview($state.quickLookURL)
+        .quickLookPreview($state.quickLookURL, in: state.quickLookCollection)
         .dropDestination(for: URL.self) { urls, _ in
             guard !urls.isEmpty else { return false }
             state.handleFinderAction(.autoRoute(urls))
@@ -184,10 +197,13 @@ struct MacMainWindowView: View {
     }
 }
 
-// MARK: - Translucent Sidebar
+// MARK: - Translucent Sidebar with Editable & Drag-and-Drop Favorites
 
 private struct SidebarView: View {
     @Bindable var state: MacAppState
+    @State private var editingFavorite: MacSidebarFavorite?
+    @State private var targetedFavoriteID: String?
+    @State private var isFavoritesHeaderDropTargeted = false
 
     var body: some View {
         List {
@@ -241,25 +257,115 @@ private struct SidebarView: View {
                 }
             }
 
-            Section("Favorites") {
-                ForEach(MacQuickLocation.allCases) { loc in
-                    let isCurrent = state.activeWorkspace == .files &&
-                        state.currentDirectory.standardizedFileURL == loc.url.standardizedFileURL
-                    Button {
-                        state.activeWorkspace = .files
-                        state.openDirectory(loc.url)
-                    } label: {
-                        Label(state.strings.quickLocationTitle(loc), systemImage: loc.symbolName)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
+            Section {
+                if state.sidebarFavorites.isEmpty {
+                    Text("Drop folders here or click + to add Favorites")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .dropDestination(for: URL.self) { urls, _ in
+                            state.handleURLDropOnFavorites(urls)
+                        }
+                } else {
+                    ForEach(state.sidebarFavorites) { fav in
+                        let isCurrent = state.activeWorkspace == .files &&
+                            state.currentDirectory.standardizedFileURL.path == fav.standardizedPath
+                        let isDropTarget = targetedFavoriteID == fav.id
+
+                        Button {
+                            state.activeWorkspace = .files
+                            state.openDirectory(fav.url)
+                        } label: {
+                            Label(fav.displayTitle(using: state.strings), systemImage: fav.symbolName)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.vertical, 3)
+                        .padding(.horizontal, 6)
+                        .background(
+                            isDropTarget
+                                ? Color.accentColor.opacity(0.28)
+                                : (isCurrent ? Color.accentColor.opacity(0.14) : Color.clear),
+                            in: .rect(cornerRadius: 8)
+                        )
+                        .dropDestination(for: URL.self) { urls, _ in
+                            state.handleURLDropOnFavorites(urls, onto: fav)
+                        } isTargeted: { hovering in
+                            targetedFavoriteID = hovering ? fav.id : (targetedFavoriteID == fav.id ? nil : targetedFavoriteID)
+                        }
+                        .contextMenu {
+                            Button("Open") {
+                                state.activeWorkspace = .files
+                                state.openDirectory(fav.url)
+                            }
+                            Button(state.strings.revealInFinder) {
+                                MacFileService.revealInFinder([fav.url])
+                            }
+                            Divider()
+                            Button("Edit Name & Icon…") {
+                                editingFavorite = fav
+                            }
+                            Button("Move Up") {
+                                state.moveFavoriteStep(id: fav.id, delta: -1)
+                            }
+                            .disabled(state.sidebarFavorites.first?.id == fav.id)
+                            Button("Move Down") {
+                                state.moveFavoriteStep(id: fav.id, delta: 1)
+                            }
+                            .disabled(state.sidebarFavorites.last?.id == fav.id)
+                            Divider()
+                            Button("Remove from Favorites", role: .destructive) {
+                                state.removeFavorite(id: fav.id)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, 6)
-                    .background(
-                        isCurrent ? Color.accentColor.opacity(0.14) : Color.clear,
-                        in: .rect(cornerRadius: 8)
-                    )
+                    .onMove { source, destination in
+                        state.moveSidebarFavorites(fromOffsets: source, toOffset: destination)
+                    }
+                    .onInsert(of: [.fileURL]) { insertionIndex, providers in
+                        handleInsertedItemProviders(providers, at: insertionIndex)
+                    }
+                }
+            } header: {
+                HStack(spacing: 6) {
+                    Text("Favorites")
+                    Spacer()
+                    Menu {
+                        Button {
+                            pickFolderToAddFavorite()
+                        } label: {
+                            Label("Add Folder…", systemImage: "folder.badge.plus")
+                        }
+                        Button {
+                            state.addFavoriteFolder(state.currentDirectory)
+                        } label: {
+                            Label("Add “\(state.currentDirectory.lastPathComponent)”", systemImage: "star")
+                        }
+                        .disabled(state.isFavorite(state.currentDirectory))
+                        Divider()
+                        Button("Restore Default Favorites") {
+                            state.resetDefaultFavorites()
+                        }
+                    } label: {
+                        Image(systemName: "plus.circle")
+                            .font(.caption)
+                            .foregroundStyle(isFavoritesHeaderDropTargeted ? Color.accentColor : .secondary)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Add or Edit Favorites (or drop folders here)")
+                }
+                .padding(.vertical, 2)
+                .background(
+                    isFavoritesHeaderDropTargeted ? Color.accentColor.opacity(0.18) : Color.clear,
+                    in: .rect(cornerRadius: 6)
+                )
+                .dropDestination(for: URL.self) { urls, _ in
+                    state.handleURLDropOnFavorites(urls)
+                } isTargeted: { hovering in
+                    isFavoritesHeaderDropTargeted = hovering
                 }
             }
 
@@ -283,6 +389,33 @@ private struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .sheet(item: $editingFavorite) { fav in
+            FavoriteEditorSheet(state: state, favorite: fav)
+        }
+    }
+
+    private func pickFolderToAddFavorite() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add to Favorites"
+        if panel.runModal() == .OK {
+            for url in panel.urls {
+                state.addFavoriteFolder(url)
+            }
+        }
+    }
+
+    private func handleInsertedItemProviders(_ providers: [NSItemProvider], at index: Int) {
+        for provider in providers {
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url else { return }
+                Task { @MainActor in
+                    _ = state.addFavoriteFolder(url, at: index)
+                }
+            }
+        }
     }
 }
 
@@ -298,7 +431,7 @@ private struct DropTargetGlassOverlay: View {
                     .foregroundStyle(Color.accentColor)
                 Text("Drop files, folders, archives, or images into ArcImage")
                     .font(.title3.weight(.semibold))
-                Text("Archives open for inspection • Images open in Studio • Files queue for compression")
+                Text("Archives open for inspection • Images open in Studio • Folders drop onto Favorites to pin")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

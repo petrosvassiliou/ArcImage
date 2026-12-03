@@ -99,6 +99,13 @@ struct ArchiveWorkspaceView: View {
                         Text("\(state.filteredArchiveEntries.count) entries")
                             .font(.callout.weight(.semibold))
 
+                        Button {
+                            _ = state.previewArchiveEntry()
+                        } label: {
+                            Label("\(state.strings.quickLook) (Space)", systemImage: "eye")
+                        }
+                        .buttonStyle(.glass)
+
                         if !state.selectedArchiveEntryPaths.isEmpty {
                             Button {
                                 state.extractCurrentArchive(onlySelected: true)
@@ -289,6 +296,23 @@ private struct ExploreArchiveTable: View {
                         .monospacedDigit()
                 }
                 .width(min: 90, ideal: 110)
+            }
+            .contextMenu(forSelectionType: MacArchiveEntry.ID.self) { ids in
+                if let firstPath = ids.first {
+                    Button("\(state.strings.quickLook) (Space)") {
+                        state.selectedArchiveEntryPaths = ids
+                        _ = state.previewArchiveEntry(firstPath)
+                    }
+                    Button("Extract Selected (\(ids.count))") {
+                        state.selectedArchiveEntryPaths = ids
+                        state.extractCurrentArchive(onlySelected: true)
+                    }
+                }
+            } primaryAction: { ids in
+                if let firstPath = ids.first {
+                    state.selectedArchiveEntryPaths = ids
+                    _ = state.previewArchiveEntry(firstPath)
+                }
             }
             .scrollContentBackground(.hidden)
             .padding(.horizontal, 16)

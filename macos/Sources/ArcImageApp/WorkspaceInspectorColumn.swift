@@ -148,6 +148,43 @@ private struct ArchiveInspectorContent: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.glass)
+
+                if let entry = state.selectedArchiveEntry {
+                    Divider()
+
+                    Text("Selected Entry")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                    Text(entry.name)
+                        .font(.body.weight(.semibold))
+                        .lineLimit(2)
+
+                    Text(entry.path)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+
+                    if !entry.isDirectory {
+                        LabeledContent("Entry Size", value: MacByteFormatter.format(entry.uncompressedSize))
+                    }
+
+                    Button {
+                        _ = state.previewArchiveEntry(entry.path)
+                    } label: {
+                        Label("\(state.strings.quickLook) (Space)", systemImage: "eye")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glassProminent)
+
+                    Button {
+                        state.extractCurrentArchive(onlySelected: true)
+                    } label: {
+                        Label("Extract Selected", systemImage: "tray.and.arrow.down")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.glass)
+                }
             }
         } else if state.archiveMode == .compress, !state.sourceURLsToCompress.isEmpty {
             let total = state.sourceURLsToCompress.reduce(Int64(0)) {

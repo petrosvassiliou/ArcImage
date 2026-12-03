@@ -28,9 +28,9 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.0.0-beta.1</string>
+    <string>2.0.0-beta.2</string>
     <key>CFBundleVersion</key>
-    <string>20000</string>
+    <string>20002</string>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>LSMinimumSystemVersion</key>
@@ -95,14 +95,154 @@
         </dict>
     </array>
 
-    <!-- Finder Right-Click Services / Quick Actions Menu Integration -->
+    <!-- Finder Right-Click Services / Context Menu Integration -->
     <key>NSServices</key>
     <array>
         <dict>
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>Compress with ArcImage</string>
+                <string>ArcImage — Convert Image to JPG</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>convertImageToJPGWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Convert Image to PNG</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>convertImageToPNGWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Convert Image to HEIC</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>convertImageToHEICWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Convert Image to WebP</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>convertImageToWebPWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Resize Image (50%)</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>resizeImage50PercentWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Strip EXIF Metadata</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>stripImageExifWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Open in Image Studio</string>
+            </dict>
+            <key>NSMessage</key>
+            <string>editImagesWithArcImage</string>
+            <key>NSPortName</key>
+            <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
+            <key>NSSendFileTypes</key>
+            <array>
+                <string>public.image</string>
+            </array>
+        </dict>
+        <dict>
+            <key>NSMenuItem</key>
+            <dict>
+                <key>default</key>
+                <string>ArcImage — Compress with Options</string>
             </dict>
             <key>NSMessage</key>
             <string>compressWithArcImage</string>
@@ -110,8 +250,8 @@
             <string>ArcImage</string>
             <key>NSRequiredContext</key>
             <dict>
-                <key>NSTextContent</key>
-                <string>FilePath</string>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
             </dict>
             <key>NSSendFileTypes</key>
             <array>
@@ -122,33 +262,23 @@
             <key>NSMenuItem</key>
             <dict>
                 <key>default</key>
-                <string>Extract Archive with ArcImage</string>
+                <string>ArcImage — Extract Archive Here</string>
             </dict>
             <key>NSMessage</key>
             <string>extractWithArcImage</string>
             <key>NSPortName</key>
             <string>ArcImage</string>
+            <key>NSRequiredContext</key>
+            <dict>
+                <key>NSApplicationIdentifier</key>
+                <string>com.apple.finder</string>
+            </dict>
             <key>NSSendFileTypes</key>
             <array>
                 <string>public.archive</string>
                 <string>public.zip-archive</string>
                 <string>org.gnu.gnu-zip-archive</string>
                 <string>public.tar-archive</string>
-            </array>
-        </dict>
-        <dict>
-            <key>NSMenuItem</key>
-            <dict>
-                <key>default</key>
-                <string>Resize &amp; Convert Images with ArcImage</string>
-            </dict>
-            <key>NSMessage</key>
-            <string>editImagesWithArcImage</string>
-            <key>NSPortName</key>
-            <string>ArcImage</string>
-            <key>NSSendFileTypes</key>
-            <array>
-                <string>public.image</string>
             </array>
         </dict>
     </array>

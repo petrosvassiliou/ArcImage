@@ -156,6 +156,33 @@ public enum MacFileService {
         }
     }
 
+    /// Copies files into a destination folder (e.g., when dropping files onto a Sidebar Favorite) without overwriting existing files.
+    public static func copyItems(_ sourceURLs: [URL], into destinationFolder: URL) throws -> [URL] {
+        let fm = FileManager.default
+        let destDir = destinationFolder.standardizedFileURL
+        try fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        var written: [URL] = []
+        for rawSrc in sourceURLs {
+            let src = rawSrc.standardizedFileURL
+            if src.deletingLastPathComponent() == destDir {
+                continue
+            }
+            let stem = src.deletingPathExtension().lastPathComponent
+            let ext = src.pathExtension
+            var candidate = destDir.appendingPathComponent(src.lastPathComponent)
+            var counter = 2
+            while fm.fileExists(atPath: candidate.path) {
+                let nextName = ext.isEmpty ? "\(stem)_\(counter)" : "\(stem)_\(counter).\(ext)"
+                candidate = destDir.appendingPathComponent(nextName)
+                counter += 1
+            }
+            try fm.copyItem(at: src, to: candidate)
+            written.append(candidate)
+        }
+        return written
+    }
+
     public static func recursiveFileSize(at url: URL) -> Int64 {
         let fm = FileManager.default
         var isDir: ObjCBool = false

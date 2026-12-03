@@ -99,6 +99,29 @@ public struct ArcStrings: Sendable {
         case (.pictures, .es): return "Imágenes"
         case (.pictures, .el): return "Εικόνες"
         case (.pictures, .en): return "Pictures"
+
+        case (.movies, .de): return "Filme"
+        case (.movies, .it): return "Filmati"
+        case (.movies, .fr): return "Vidéos"
+        case (.movies, .es): return "Películas"
+        case (.movies, .el): return "Ταινίες"
+        case (.movies, .en): return "Movies"
+
+        case (.music, .de): return "Musik"
+        case (.music, .it): return "Musica"
+        case (.music, .fr): return "Musique"
+        case (.music, .es): return "Música"
+        case (.music, .el): return "Μουσική"
+        case (.music, .en): return "Music"
+
+        case (.applications, .de): return "Programme"
+        case (.applications, .it): return "Applicazioni"
+        case (.applications, .fr): return "Applications"
+        case (.applications, .es): return "Aplicaciones"
+        case (.applications, .el): return "Εφαρμογές"
+        case (.applications, .en): return "Applications"
+
+        case (.developer, _): return "Developer"
         }
     }
 

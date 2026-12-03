@@ -336,10 +336,11 @@ public enum MacArchiveService {
             args.append(fileURL.path)
             if !filterList.isEmpty {
                 for selected in filterList {
+                    let escaped = escapeUnzipGlob(selected)
                     if selected.hasSuffix("/") {
-                        args.append(selected + "*")
+                        args.append(escaped + "*")
                     } else {
-                        args.append(selected)
+                        args.append(escaped)
                     }
                 }
             }
@@ -382,6 +383,99 @@ public enum MacArchiveService {
         }
 
         return targetDir
+    }
+
+    /// Extracts a single archive entry into `cacheRoot` (Zip-Slip guarded) and returns the extracted file URL for Quick Look.
+    public static func extractEntryForQuickLook(
+        at archiveURL: URL,
+        entryPath: String,
+        password: String? = nil,
+        cacheRoot: URL
+    ) throws -> URL {
+        let fileURL = archiveURL.standardizedFileURL
+        guard let format = MacArchiveFormat.detect(fileName: fileURL.lastPathComponent) else {
+            throw MacArchiveError.unsupportedArchive(fileURL.lastPathComponent)
+        }
+
+        let fm = FileManager.default
+        let slotDir = cacheRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: slotDir, withIntermediateDirectories: true)
+
+        if format.isSingleStream {
+            let targetName = singleStreamDecodedFileName(for: fileURL.lastPathComponent, format: format)
+            let safeTarget = try MacZipSlipGuard.verifiedTargetURL(destinationRoot: slotDir, entryPath: targetName)
+            try decompressSingleStream(archiveFile: fileURL, outputURL: safeTarget, format: format)
+            return safeTarget
+        }
+
+        let safeTarget = try MacZipSlipGuard.verifiedTargetURL(destinationRoot: slotDir, entryPath: entryPath)
+
+        if format == .zip {
+            var args = ["-o"]
+            if let password, !password.isEmpty {
+                args += ["-P", password]
+            } else {
+                args += ["-P", ""]
+            }
+            args.append(fileURL.path)
+            args.append(escapeUnzipGlob(entryPath))
+            args += ["-d", slotDir.path]
+            let res = try runProcess(executable: "/usr/bin/unzip", arguments: args)
+            if res.exitCode != 0 {
+                let lower = (res.stderr + " " + res.stdout).lowercased()
+                try? fm.removeItem(at: slotDir)
+                if lower.contains("incorrect password") || (lower.contains("skipping:") && lower.contains("password")) {
+                    if password == nil || password?.isEmpty == true {
+                        throw MacArchiveError.passwordRequired(archiveName: fileURL.lastPathComponent)
+                    } else {
+                        throw MacArchiveError.invalidPassword
+                    }
+                }
+                throw MacArchiveError.commandFailed(res.stderr.isEmpty ? res.stdout : res.stderr)
+            }
+        } else {
+            var args = ["-xf", fileURL.path, "-C", slotDir.path, entryPath]
+            if let password, !password.isEmpty {
+                args.insert(contentsOf: ["--passphrase", password], at: 0)
+            }
+            let res = try runProcess(executable: "/usr/bin/bsdtar", arguments: args)
+            if res.exitCode != 0 {
+                try? fm.removeItem(at: slotDir)
+                let lower = res.stderr.lowercased()
+                if lower.contains("passphrase") || lower.contains("password") || lower.contains("encrypted") {
+                    if password == nil || password?.isEmpty == true {
+                        throw MacArchiveError.passwordRequired(archiveName: fileURL.lastPathComponent)
+                    } else {
+                        throw MacArchiveError.invalidPassword
+                    }
+                }
+                throw MacArchiveError.commandFailed(res.stderr)
+            }
+        }
+
+        if fm.fileExists(atPath: safeTarget.path) {
+            return safeTarget
+        }
+        if let enumerator = fm.enumerator(at: slotDir, includingPropertiesForKeys: [.isDirectoryKey]) {
+            for case let url as URL in enumerator {
+                if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true {
+                    return url
+                }
+            }
+        }
+        throw MacArchiveError.commandFailed("Unable to preview \(entryPath).")
+    }
+
+    private static func escapeUnzipGlob(_ path: String) -> String {
+        var escaped = ""
+        escaped.reserveCapacity(path.count + 4)
+        for ch in path {
+            if ch == "[" || ch == "]" || ch == "*" || ch == "?" || ch == "\\" {
+                escaped.append("\\")
+            }
+            escaped.append(ch)
+        }
+        return escaped
     }
 
     // MARK: - Single Stream Helpers

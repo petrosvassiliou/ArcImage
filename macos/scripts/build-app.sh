@@ -111,9 +111,24 @@ rm -rf "$(dirname "$ICONSET_DIR")"
 echo "==> [4/4] Signing $APP_BUNDLE and refreshing macOS Services..."
 codesign --force --deep --sign - "$APP_BUNDLE"
 
+# Sync ~/Applications/ArcImage.app (and /Applications/ArcImage.app if already installed & writable)
+# so macOS pbs & Finder Quick Actions always locate the latest signed binary.
+mkdir -p "$HOME/Applications"
+rm -rf "$HOME/Applications/ArcImage.app"
+cp -R "$APP_BUNDLE" "$HOME/Applications/ArcImage.app"
+if [[ -d "/Applications/ArcImage.app" && -w "/Applications/ArcImage.app" ]]; then
+  rm -rf "/Applications/ArcImage.app"
+  cp -R "$APP_BUNDLE" "/Applications/ArcImage.app"
+fi
+
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 if [[ -x "$LSREGISTER" ]]; then
   "$LSREGISTER" -f "$APP_BUNDLE" >/dev/null 2>&1 || true
+  "$LSREGISTER" -f "$HOME/Applications/ArcImage.app" >/dev/null 2>&1 || true
+fi
+
+if [[ -x "/System/Library/CoreServices/pbs" ]]; then
+  /System/Library/CoreServices/pbs -update >/dev/null 2>&1 || true
 fi
 
 echo "Built native Liquid Glass macOS app at: $APP_BUNDLE"

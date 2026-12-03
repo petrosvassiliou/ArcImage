@@ -13,8 +13,16 @@ struct FilesWorkspaceView: View {
             VStack(spacing: 12) {
                 BreadcrumbGlassBar(
                     directory: state.currentDirectory,
+                    isPinnedFavorite: state.isFavorite(state.currentDirectory),
                     itemCount: state.filteredFileEntries.count,
                     onSelectURL: { state.openDirectory($0) },
+                    onToggleFavoriteCurrent: {
+                        if state.isFavorite(state.currentDirectory) {
+                            state.removeFavorite(id: state.currentDirectory.standardizedFileURL.path)
+                        } else {
+                            state.addFavoriteFolder(state.currentDirectory)
+                        }
+                    },
                     onRefresh: { state.reloadCurrentDirectory() }
                 )
                 .padding(.horizontal, 20)
@@ -32,6 +40,7 @@ struct FilesWorkspaceView: View {
                                 MacFileGridTile(
                                     entry: entry,
                                     isSelected: state.selectedFileIDs.contains(entry.id),
+                                    isFavorite: entry.isDirectory && state.isFavorite(entry.url),
                                     strings: state.strings,
                                     onSelect: { cmdPressed in
                                         if cmdPressed {
@@ -46,6 +55,16 @@ struct FilesWorkspaceView: View {
                                     },
                                     onDoubleClick: { state.activateFileEntry(entry) },
                                     onQuickLook: { state.quickLookURL = entry.url },
+                                    onToggleFavorite: {
+                                        if state.isFavorite(entry.url) {
+                                            state.removeFavorite(id: entry.url.standardizedFileURL.path)
+                                        } else {
+                                            state.addFavoriteFolder(entry.url)
+                                        }
+                                    },
+                                    onQuickConvertImage: { mode in
+                                        runInlineQuickImageAction(mode: mode, urls: [entry.url])
+                                    },
                                     onCompress: { state.prepareCompression(from: [entry.url]) },
                                     onEditImage: { state.routeImagesToStudio([entry.url]) },
                                     onTrash: {
@@ -66,13 +85,30 @@ struct FilesWorkspaceView: View {
                                 MacThumbnailView(url: entry.url, kind: entry.kind, size: 24)
                                 Text(entry.name)
                                     .lineLimit(1)
+                                if entry.isDirectory && state.isFavorite(entry.url) {
+                                    Image(systemName: "star.fill")
+                                        .font(.caption2)
+                                        .foregroundStyle(.yellow)
+                                }
                             }
+                            .draggable(entry.url)
                             .contextMenu {
                                 FileEntryContextMenu(
                                     entry: entry,
+                                    isFavorite: entry.isDirectory && state.isFavorite(entry.url),
                                     strings: state.strings,
                                     onOpen: { state.activateFileEntry(entry) },
                                     onQuickLook: { state.quickLookURL = entry.url },
+                                    onToggleFavorite: {
+                                        if state.isFavorite(entry.url) {
+                                            state.removeFavorite(id: entry.url.standardizedFileURL.path)
+                                        } else {
+                                            state.addFavoriteFolder(entry.url)
+                                        }
+                                    },
+                                    onQuickConvertImage: { mode in
+                                        runInlineQuickImageAction(mode: mode, urls: [entry.url])
+                                    },
                                     onCompress: { state.prepareCompression(from: [entry.url]) },
                                     onEditImage: { state.routeImagesToStudio([entry.url]) },
                                     onTrash: {
@@ -107,17 +143,47 @@ struct FilesWorkspaceView: View {
                         let entries = state.fileEntries.filter { ids.contains($0.id) }
                         if let first = entries.first {
                             Button("Open") { state.activateFileEntry(first) }
-                            Button(state.strings.quickLook) { state.quickLookURL = first.url }
+                            Button("\(state.strings.quickLook) (Space)") { state.quickLookURL = first.url }
                             Button(state.strings.revealInFinder) {
                                 MacFileService.revealInFinder(entries.map(\.url))
+                            }
+                            if entries.allSatisfy(\.isDirectory) {
+                                Divider()
+                                Button("Add to Favorites") {
+                                    for dir in entries {
+                                        state.addFavoriteFolder(dir.url)
+                                    }
+                                }
                             }
                             Divider()
                             Button(state.strings.compressAction) {
                                 state.prepareCompression(from: entries.map(\.url))
                             }
-                            if entries.contains(where: { $0.kind == .image }) {
+                            let imageEntries = entries.filter { $0.kind == .image }
+                            if !imageEntries.isEmpty {
                                 Button(state.strings.editImagesAction) {
-                                    state.routeImagesToStudio(entries.filter { $0.kind == .image }.map(\.url))
+                                    state.routeImagesToStudio(imageEntries.map(\.url))
+                                }
+                                Menu("Quick Convert Images") {
+                                    Button("Convert to JPG") {
+                                        runInlineQuickImageAction(mode: "jpg", urls: imageEntries.map(\.url))
+                                    }
+                                    Button("Convert to PNG") {
+                                        runInlineQuickImageAction(mode: "png", urls: imageEntries.map(\.url))
+                                    }
+                                    Button("Convert to HEIC") {
+                                        runInlineQuickImageAction(mode: "heic", urls: imageEntries.map(\.url))
+                                    }
+                                    Button("Convert to WebP") {
+                                        runInlineQuickImageAction(mode: "webp", urls: imageEntries.map(\.url))
+                                    }
+                                    Divider()
+                                    Button("Resize to 50%") {
+                                        runInlineQuickImageAction(mode: "resize50", urls: imageEntries.map(\.url))
+                                    }
+                                    Button("Strip EXIF Metadata") {
+                                        runInlineQuickImageAction(mode: "strip-exif", urls: imageEntries.map(\.url))
+                                    }
                                 }
                             }
                             Divider()
@@ -187,20 +253,34 @@ struct FilesWorkspaceView: View {
             }
         }
     }
+
+    private func runInlineQuickImageAction(mode: String, urls: [URL]) {
+        Task {
+            let created = await Task.detached {
+                FinderQuickActionsManager.performQuickImageOperation(mode: mode, urls: urls, revealInFinder: false)
+            }.value
+            if let first = created.first {
+                state.reloadCurrentDirectory()
+                state.postStatus("Created \(created.count) converted image(s)", isError: false, revealURL: first)
+            }
+        }
+    }
 }
 
-// MARK: - Breadcrumb Liquid Glass Bar
+// MARK: - Breadcrumb Liquid Glass Bar with Favorite Star Button
 
 private struct BreadcrumbGlassBar: View {
     let directory: URL
+    let isPinnedFavorite: Bool
     let itemCount: Int
     let onSelectURL: (URL) -> Void
+    let onToggleFavoriteCurrent: () -> Void
     let onRefresh: () -> Void
 
     var body: some View {
         let crumbs = MacFileService.breadcrumbs(for: directory)
         GlassEffectContainer(spacing: 8) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
                         ForEach(Array(crumbs.enumerated()), id: \.element.url.path) { index, crumb in
@@ -234,6 +314,14 @@ private struct BreadcrumbGlassBar: View {
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
 
+                Button(action: onToggleFavoriteCurrent) {
+                    Image(systemName: isPinnedFavorite ? "star.fill" : "star")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isPinnedFavorite ? .yellow : .secondary)
+                }
+                .buttonStyle(.plain)
+                .help(isPinnedFavorite ? "Remove Current Folder from Favorites" : "Pin Current Folder to Favorites")
+
                 Button(action: onRefresh) {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption.weight(.semibold))
@@ -253,10 +341,13 @@ private struct BreadcrumbGlassBar: View {
 private struct MacFileGridTile: View {
     let entry: MacFileEntry
     let isSelected: Bool
+    let isFavorite: Bool
     let strings: ArcStrings
     let onSelect: (Bool) -> Void
     let onDoubleClick: () -> Void
     let onQuickLook: () -> Void
+    let onToggleFavorite: () -> Void
+    let onQuickConvertImage: (String) -> Void
     let onCompress: () -> Void
     let onEditImage: () -> Void
     let onTrash: () -> Void
@@ -269,12 +360,21 @@ private struct MacFileGridTile: View {
                     .frame(height: 98)
                     .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 14))
 
-                if isSelected {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color.accentColor)
-                        .background(.white, in: .circle)
-                        .padding(6)
+                HStack {
+                    if isFavorite {
+                        Image(systemName: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(.yellow)
+                            .shadow(radius: 1)
+                    }
+                    Spacer()
+                    if isSelected {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                            .background(.white, in: .circle)
+                    }
                 }
+                .padding(6)
             }
 
             Text(entry.name)
@@ -293,6 +393,7 @@ private struct MacFileGridTile: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(isSelected ? Color.accentColor : Color.clear, lineWidth: 2)
         )
+        .draggable(entry.url)
         .onTapGesture(count: 2) {
             onDoubleClick()
         }
@@ -305,9 +406,12 @@ private struct MacFileGridTile: View {
         .contextMenu {
             FileEntryContextMenu(
                 entry: entry,
+                isFavorite: isFavorite,
                 strings: strings,
                 onOpen: onDoubleClick,
                 onQuickLook: onQuickLook,
+                onToggleFavorite: onToggleFavorite,
+                onQuickConvertImage: onQuickConvertImage,
                 onCompress: onCompress,
                 onEditImage: onEditImage,
                 onTrash: onTrash
@@ -318,20 +422,25 @@ private struct MacFileGridTile: View {
 
 private struct FileEntryContextMenu: View {
     let entry: MacFileEntry
+    let isFavorite: Bool
     let strings: ArcStrings
     let onOpen: () -> Void
     let onQuickLook: () -> Void
+    let onToggleFavorite: () -> Void
+    let onQuickConvertImage: (String) -> Void
     let onCompress: () -> Void
     let onEditImage: () -> Void
     let onTrash: () -> Void
 
     var body: some View {
         Button("Open", action: onOpen)
-        Button(strings.quickLook, action: onQuickLook)
+        Button("\(strings.quickLook) (Space)", action: onQuickLook)
         Button(strings.revealInFinder) {
             MacFileService.revealInFinder([entry.url])
         }
-        if !entry.isDirectory {
+        if entry.isDirectory {
+            Button(isFavorite ? "Remove from Favorites" : "Add to Favorites", action: onToggleFavorite)
+        } else {
             ShareLink(item: entry.url) {
                 Label("Share…", systemImage: "square.and.arrow.up")
             }
@@ -340,6 +449,15 @@ private struct FileEntryContextMenu: View {
         Button(strings.compressAction, action: onCompress)
         if entry.kind == .image {
             Button(strings.editImagesAction, action: onEditImage)
+            Menu("Quick Convert Image") {
+                Button("Convert to JPG") { onQuickConvertImage("jpg") }
+                Button("Convert to PNG") { onQuickConvertImage("png") }
+                Button("Convert to HEIC") { onQuickConvertImage("heic") }
+                Button("Convert to WebP") { onQuickConvertImage("webp") }
+                Divider()
+                Button("Resize to 50%") { onQuickConvertImage("resize50") }
+                Button("Strip EXIF Metadata") { onQuickConvertImage("strip-exif") }
+            }
         }
         Divider()
         Button(strings.moveToTrash, role: .destructive, action: onTrash)

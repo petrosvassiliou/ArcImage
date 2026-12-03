@@ -113,14 +113,22 @@ public enum MacSortOrder: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-public enum MacQuickLocation: String, CaseIterable, Identifiable, Sendable {
+public enum MacQuickLocation: String, CaseIterable, Identifiable, Codable, Sendable {
     case home
     case desktop
     case downloads
     case documents
     case pictures
+    case movies
+    case music
+    case applications
+    case developer
 
     public var id: String { rawValue }
+
+    public static let defaultSidebarLocations: [MacQuickLocation] = [
+        .home, .desktop, .downloads, .documents, .pictures
+    ]
 
     public var symbolName: String {
         switch self {
@@ -129,6 +137,10 @@ public enum MacQuickLocation: String, CaseIterable, Identifiable, Sendable {
         case .downloads: return "arrow.down.circle"
         case .documents: return "doc.text"
         case .pictures: return "photo.on.rectangle"
+        case .movies: return "film"
+        case .music: return "music.note"
+        case .applications: return "app.badge"
+        case .developer: return "hammer"
         }
     }
 
@@ -141,7 +153,79 @@ public enum MacQuickLocation: String, CaseIterable, Identifiable, Sendable {
         case .downloads: return fm.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? home.appendingPathComponent("Downloads")
         case .documents: return fm.urls(for: .documentDirectory, in: .userDomainMask).first ?? home.appendingPathComponent("Documents")
         case .pictures: return fm.urls(for: .picturesDirectory, in: .userDomainMask).first ?? home.appendingPathComponent("Pictures")
+        case .movies: return fm.urls(for: .moviesDirectory, in: .userDomainMask).first ?? home.appendingPathComponent("Movies")
+        case .music: return fm.urls(for: .musicDirectory, in: .userDomainMask).first ?? home.appendingPathComponent("Music")
+        case .applications: return URL(fileURLWithPath: "/Applications")
+        case .developer: return home.appendingPathComponent("Developer")
         }
+    }
+
+    public static func matching(url: URL) -> MacQuickLocation? {
+        let std = url.standardizedFileURL.path
+        return allCases.first { $0.url.standardizedFileURL.path == std }
+    }
+}
+
+/// Editable, reorderable Sidebar Favorite item supporting built-in macOS folders and custom user directories.
+public struct MacSidebarFavorite: Identifiable, Codable, Hashable, Sendable {
+    public var id: String { standardizedPath }
+    public var standardizedPath: String
+    public var customTitle: String?
+    public var customSymbol: String?
+    public var quickLocation: MacQuickLocation?
+
+    public init(
+        standardizedPath: String,
+        customTitle: String? = nil,
+        customSymbol: String? = nil,
+        quickLocation: MacQuickLocation? = nil
+    ) {
+        self.standardizedPath = URL(fileURLWithPath: standardizedPath).standardizedFileURL.path
+        self.customTitle = customTitle
+        self.customSymbol = customSymbol
+        self.quickLocation = quickLocation
+    }
+
+    public var url: URL {
+        URL(fileURLWithPath: standardizedPath).standardizedFileURL
+    }
+
+    public var symbolName: String {
+        if let customSymbol, !customSymbol.isEmpty {
+            return customSymbol
+        }
+        if let quickLocation {
+            return quickLocation.symbolName
+        }
+        return "folder"
+    }
+
+    public func displayTitle(using strings: ArcStrings) -> String {
+        if let customTitle, !customTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return customTitle
+        }
+        if let quickLocation {
+            return strings.quickLocationTitle(quickLocation)
+        }
+        let last = url.lastPathComponent
+        return last.isEmpty ? standardizedPath : last
+    }
+
+    public static func fromQuickLocation(_ location: MacQuickLocation) -> MacSidebarFavorite {
+        MacSidebarFavorite(
+            standardizedPath: location.url.standardizedFileURL.path,
+            quickLocation: location
+        )
+    }
+
+    public static func fromFolderURL(_ url: URL, customTitle: String? = nil, customSymbol: String? = nil) -> MacSidebarFavorite {
+        let std = url.standardizedFileURL
+        return MacSidebarFavorite(
+            standardizedPath: std.path,
+            customTitle: customTitle,
+            customSymbol: customSymbol,
+            quickLocation: MacQuickLocation.matching(url: std)
+        )
     }
 }
 

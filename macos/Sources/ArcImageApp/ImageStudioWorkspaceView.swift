@@ -89,6 +89,17 @@ struct ImageStudioWorkspaceView: View {
                                     isSelected: state.selectedImageIDs.contains(item.id),
                                     revealLabel: state.strings.revealInFinder,
                                     quickLookLabel: state.strings.quickLook,
+                                    onSelectSingle: { cmdPressed in
+                                        if cmdPressed {
+                                            if state.selectedImageIDs.contains(item.id) {
+                                                state.selectedImageIDs.remove(item.id)
+                                            } else {
+                                                state.selectedImageIDs.insert(item.id)
+                                            }
+                                        } else {
+                                            state.selectedImageIDs = [item.id]
+                                        }
+                                    },
                                     onToggleSelect: {
                                         if state.selectedImageIDs.contains(item.id) {
                                             state.selectedImageIDs.remove(item.id)
@@ -176,6 +187,7 @@ private struct MacImageBatchCard: View {
     let isSelected: Bool
     let revealLabel: String
     let quickLookLabel: String
+    let onSelectSingle: (Bool) -> Void
     let onToggleSelect: () -> Void
     let onQuickLook: () -> Void
     let onRemove: () -> Void
@@ -256,6 +268,12 @@ private struct MacImageBatchCard: View {
         .onTapGesture(count: 2) {
             onQuickLook()
         }
+        .simultaneousGesture(
+            TapGesture(count: 1).onEnded {
+                let cmd = NSEvent.modifierFlags.contains(.command)
+                onSelectSingle(cmd)
+            }
+        )
         .contextMenu {
             Button(quickLookLabel, action: onQuickLook)
             Button(revealLabel) {
