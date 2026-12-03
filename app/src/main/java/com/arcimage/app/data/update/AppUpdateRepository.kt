@@ -20,6 +20,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -47,7 +48,8 @@ sealed interface UpdateCheckResult {
         val currentVersion: String,
         val latestVersion: String,
         val releaseUrl: String,
-        val releaseNotes: String = ""
+        val releaseNotes: String = "",
+        val isPrerelease: Boolean = false
     ) : UpdateCheckResult
 
     data class CheckFailed(val reason: String = "") : UpdateCheckResult
@@ -62,6 +64,8 @@ interface AppUpdateRepository {
     val currentVersionName: String
     fun isAutoCheckEnabled(): Boolean
     fun setAutoCheckEnabled(enabled: Boolean)
+    fun isIncludeBetaEnabled(): Boolean = currentVersionName.contains("-")
+    fun setIncludeBetaEnabled(enabled: Boolean) {}
     suspend fun checkForUpdates(isManual: Boolean): UpdateCheckResult?
     fun launchUpdateFlow(activity: Activity, result: UpdateCheckResult)
     fun completeFlexiblePlayUpdate()
@@ -76,11 +80,12 @@ class AppUpdateRepositoryImpl(
     companion object {
         private const val PREFS_NAME = "arcimage_update_prefs"
         private const val KEY_AUTO_CHECK = "auto_check_enabled"
+        private const val KEY_INCLUDE_BETA = "include_beta_enabled"
         private const val KEY_LAST_AUTO_CHECK_MS = "last_auto_check_ms"
         private const val AUTO_CHECK_COOLDOWN_MS = 12L * 60L * 60L * 1000L // 12 hours
         private const val PLAY_STORE_INSTALLER = "com.android.vending"
-        private const val GITHUB_LATEST_RELEASE_API =
-            "https://api.github.com/repos/petrosvassiliou/ArcImage/releases/latest"
+        private const val GITHUB_RELEASES_LIST_API =
+            "https://api.github.com/repos/petrosvassiliou/ArcImage/releases?per_page=10"
         private const val ALLOWED_RELEASE_URL_PREFIX =
             "https://github.com/petrosvassiliou/ArcImage/releases"
     }
@@ -113,6 +118,15 @@ class AppUpdateRepositoryImpl(
 
     override fun setAutoCheckEnabled(enabled: Boolean) {
         runCatching { prefs.edit().putBoolean(KEY_AUTO_CHECK, enabled).apply() }
+    }
+
+    override fun isIncludeBetaEnabled(): Boolean {
+        val defaultBeta = currentVersionName.contains("-")
+        return runCatching { prefs.getBoolean(KEY_INCLUDE_BETA, defaultBeta) }.getOrDefault(defaultBeta)
+    }
+
+    override fun setIncludeBetaEnabled(enabled: Boolean) {
+        runCatching { prefs.edit().putBoolean(KEY_INCLUDE_BETA, enabled).apply() }
     }
 
     override suspend fun checkForUpdates(isManual: Boolean): UpdateCheckResult? {
@@ -238,8 +252,9 @@ class AppUpdateRepositoryImpl(
 
     private fun queryGitHubLatestRelease(): UpdateCheckResult {
         var connection: HttpURLConnection? = null
+        val includeBeta = isIncludeBetaEnabled()
         return try {
-            val url = URL(GITHUB_LATEST_RELEASE_API)
+            val url = URL(GITHUB_RELEASES_LIST_API)
             connection = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000
@@ -252,7 +267,7 @@ class AppUpdateRepositoryImpl(
                 return UpdateCheckResult.CheckFailed("HTTP $status")
             }
             val body = connection.inputStream.bufferedReader().use { it.readText() }
-            parseGithubLatestReleaseJson(body, currentVersionName)
+            parseGithubLatestReleaseJson(body, currentVersionName, includeBeta = includeBeta)
         } catch (e: Exception) {
             UpdateCheckResult.CheckFailed(e.localizedMessage ?: "Network error")
         } finally {
@@ -272,54 +287,107 @@ class AppUpdateRepositoryImpl(
 }
 
 internal object SemanticVersion {
-    fun normalize(raw: String): List<Int> {
-        val cleaned = raw.trim().removePrefix("v").removePrefix("V").substringBefore('-')
-        return cleaned.split('.').map { it.toIntOrNull() ?: 0 }
+    data class Parsed(val core: List<Int>, val prerelease: List<String>)
+
+    fun parse(raw: String): Parsed {
+        val withoutBuild = raw.trim().removePrefix("v").removePrefix("V").substringBefore('+')
+        val corePart = withoutBuild.substringBefore('-')
+        val prePart = withoutBuild.substringAfter('-', missingDelimiterValue = "")
+        val core = corePart.split('.').map { it.toIntOrNull() ?: 0 }
+        val prerelease = if (prePart.isBlank()) emptyList() else prePart.split('.')
+        return Parsed(core = core, prerelease = prerelease)
     }
 
-    fun isNewer(candidate: String, current: String): Boolean {
-        val candParts = normalize(candidate)
-        val currParts = normalize(current)
-        val maxLen = maxOf(candParts.size, currParts.size)
-        for (i in 0 until maxLen) {
-            val a = candParts.getOrElse(i) { 0 }
-            val b = currParts.getOrElse(i) { 0 }
-            if (a != b) return a > b
+    fun normalize(raw: String): List<Int> = parse(raw).core
+
+    fun compare(lhsRaw: String, rhsRaw: String): Int {
+        val lhs = parse(lhsRaw)
+        val rhs = parse(rhsRaw)
+        val maxCore = maxOf(lhs.core.size, rhs.core.size)
+        for (i in 0 until maxCore) {
+            val a = lhs.core.getOrElse(i) { 0 }
+            val b = rhs.core.getOrElse(i) { 0 }
+            if (a != b) return if (a > b) 1 else -1
         }
-        return false
+
+        // Per SemVer 2.0.0: normal release > pre-release with the same core version
+        if (lhs.prerelease.isEmpty() && rhs.prerelease.isEmpty()) return 0
+        if (lhs.prerelease.isEmpty()) return 1
+        if (rhs.prerelease.isEmpty()) return -1
+
+        val maxPre = maxOf(lhs.prerelease.size, rhs.prerelease.size)
+        for (i in 0 until maxPre) {
+            if (i >= lhs.prerelease.size) return -1
+            if (i >= rhs.prerelease.size) return 1
+            val segA = lhs.prerelease[i]
+            val segB = rhs.prerelease[i]
+            if (segA == segB) continue
+            val numA = segA.toIntOrNull()
+            val numB = segB.toIntOrNull()
+            if (numA != null && numB != null) {
+                return if (numA > numB) 1 else -1
+            }
+            return if (segA > segB) 1 else -1
+        }
+        return 0
     }
+
+    fun isNewer(candidate: String, current: String): Boolean = compare(candidate, current) > 0
 }
 
 internal fun parseGithubLatestReleaseJson(
     rawJson: String,
-    currentVersion: String
+    currentVersion: String,
+    includeBeta: Boolean = false
 ): UpdateCheckResult {
     return runCatching {
-        val obj = JSONObject(rawJson)
-        if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) {
-            return UpdateCheckResult.UpToDate(currentVersion)
-        }
-        val tagName = obj.optString("tag_name", "").trim()
-        val htmlUrl = obj.optString("html_url", "").trim()
-        val body = obj.optString("body", "").trim()
-        val cleanVersion = tagName.removePrefix("v").removePrefix("V")
-
-        if (cleanVersion.isBlank() ||
-            !htmlUrl.startsWith("https://github.com/petrosvassiliou/ArcImage/releases")
-        ) {
-            return UpdateCheckResult.UpToDate(currentVersion)
+        val trimmed = rawJson.trim()
+        val objects: List<JSONObject> = if (trimmed.startsWith("[")) {
+            val arr = JSONArray(trimmed)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optJSONObject(i)?.let { add(it) }
+                }
+            }
+        } else {
+            listOf(JSONObject(trimmed))
         }
 
-        if (SemanticVersion.isNewer(cleanVersion, currentVersion)) {
-            UpdateCheckResult.ReleasePageUpdateAvailable(
+        var bestCandidate: UpdateCheckResult.ReleasePageUpdateAvailable? = null
+
+        for (obj in objects) {
+            if (obj.optBoolean("draft", false)) continue
+            val isPrerelease = obj.optBoolean("prerelease", false)
+            if (isPrerelease && !includeBeta) continue
+
+            val tagName = obj.optString("tag_name", "").trim()
+            val htmlUrl = obj.optString("html_url", "").trim()
+            val body = obj.optString("body", "").trim()
+            val cleanVersion = tagName.removePrefix("v").removePrefix("V")
+
+            if (cleanVersion.isBlank() ||
+                !htmlUrl.startsWith("https://github.com/petrosvassiliou/ArcImage/releases")
+            ) {
+                continue
+            }
+
+            if (!SemanticVersion.isNewer(cleanVersion, currentVersion)) continue
+
+            val existing = bestCandidate
+            if (existing != null && !SemanticVersion.isNewer(cleanVersion, existing.latestVersion)) {
+                continue
+            }
+
+            bestCandidate = UpdateCheckResult.ReleasePageUpdateAvailable(
                 currentVersion = currentVersion,
                 latestVersion = cleanVersion,
                 releaseUrl = htmlUrl,
-                releaseNotes = body.take(400)
+                releaseNotes = body.take(400),
+                isPrerelease = isPrerelease
             )
-        } else {
-            UpdateCheckResult.UpToDate(currentVersion)
         }
+
+        bestCandidate ?: UpdateCheckResult.UpToDate(currentVersion)
     }.getOrElse { e ->
         UpdateCheckResult.CheckFailed(e.localizedMessage ?: "Invalid response")
     }

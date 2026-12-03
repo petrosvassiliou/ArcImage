@@ -166,12 +166,31 @@ struct MacMainWindowView: View {
                 .help("Settings (⌘,)")
 
                 Button {
+                    state.showUpdateSheet = true
+                    if state.updateStatus == .idle {
+                        state.checkForUpdatesManually()
+                    }
+                } label: {
+                    Label(
+                        state.updateStatus.hasUpdate ? "Update Available" : "Updates",
+                        systemImage: state.updateStatus.hasUpdate
+                            ? "arrow.down.circle.dotted"
+                            : "arrow.triangle.2.circlepath"
+                    )
+                    .foregroundStyle(state.updateStatus.hasUpdate ? Color.accentColor : Color.primary)
+                }
+                .help(state.updateStatus.hasUpdate ? "A new ArcImage update is available!" : "Check for Updates…")
+
+                Button {
                     state.showInspector.toggle()
                 } label: {
                     Label("Inspector", systemImage: "sidebar.trailing")
                 }
                 .help("Toggle Inspector (⌥⌘I)")
             }
+        }
+        .sheet(isPresented: $state.showUpdateSheet) {
+            MacUpdateSheetView(state: state)
         }
         .quickLookPreview($state.quickLookURL, in: state.quickLookCollection)
         .dropDestination(for: URL.self) { urls, _ in

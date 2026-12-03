@@ -8,7 +8,7 @@ set -euo pipefail
 
 MACOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "$MACOS_DIR/.." && pwd)"
-VERSION="${1:-2.0.0-beta.1}"
+VERSION="${1:-2.0.0-beta.3}"
 DIST_DIR="${2:-$REPO_ROOT/dist}"
 
 "$MACOS_DIR/scripts/build-app.sh" release

@@ -13,9 +13,9 @@ android {
         applicationId = "com.arcimage.app"
         minSdk = 28
         targetSdk = 36
-        // CI overrides these via -PversionCode / -PversionName (e.g. from a v2.0.0-beta.2 tag)
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 20002
-        versionName = (project.findProperty("versionName") as String?) ?: "2.0.0-beta.2"
+        // CI overrides these via -PversionCode / -PversionName (e.g. from a v2.0.0-beta.3 tag)
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 20003
+        versionName = (project.findProperty("versionName") as String?) ?: "2.0.0-beta.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

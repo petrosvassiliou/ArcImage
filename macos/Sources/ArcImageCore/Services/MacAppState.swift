@@ -184,6 +184,41 @@ public final class MacAppState {
     public var isImageBatchBusy: Bool = false
     public var imageProgressFraction: Double = 0.0
 
+    // MARK: - Apple-Compliant Auto-Update State
+    public static let autoUpdateCooldownSeconds: TimeInterval = 43_200 // 12 hours
+    public var autoCheckUpdates: Bool {
+        didSet {
+            userDefaults.set(autoCheckUpdates, forKey: Self.autoCheckUpdatesKey)
+        }
+    }
+    public var includeBetaUpdates: Bool {
+        didSet {
+            userDefaults.set(includeBetaUpdates, forKey: Self.includeBetaUpdatesKey)
+        }
+    }
+    public var updateStatus: MacUpdateStatus = .idle
+    public var showUpdateSheet: Bool = false
+    public let currentVersionName: String = MacUpdateService.currentAppVersion
+    private var hasPerformedStartupUpdateCheck: Bool = false
+
+    // MARK: - Archive Manager & Picture Studio Recents State
+    public static let maxRecentArchives = 12
+    public static let maxRecentImages = 16
+    public var recentArchives: [MacRecentArchiveItem] {
+        didSet {
+            if let encoded = try? JSONEncoder().encode(recentArchives) {
+                userDefaults.set(encoded, forKey: Self.recentArchivesDefaultsKey)
+            }
+        }
+    }
+    public var recentImages: [MacRecentImageItem] {
+        didSet {
+            if let encoded = try? JSONEncoder().encode(recentImages) {
+                userDefaults.set(encoded, forKey: Self.recentImagesDefaultsKey)
+            }
+        }
+    }
+
     // MARK: - UserDefaults Keys
     public static let appearanceDefaultsKey = "arcimage.macos.appearance"
     public static let languageDefaultsKey = "arcimage.macos.language"
@@ -201,6 +236,11 @@ public final class MacAppState {
     public static let defaultPreserveExifKey = "arcimage.macos.defaultPreserveExif"
     public static let sidebarFavoritesDefaultsKey = "arcimage.macos.sidebarFavorites"
     public static let finderQuickActionsDefaultsKey = "arcimage.macos.finderQuickActions"
+    public static let autoCheckUpdatesKey = "arcimage.macos.autoCheckUpdates"
+    public static let includeBetaUpdatesKey = "arcimage.macos.includeBetaUpdates"
+    public static let lastAutoUpdateCheckEpochKey = "arcimage.macos.lastAutoUpdateCheckEpoch"
+    public static let recentArchivesDefaultsKey = "arcimage.macos.recentArchives"
+    public static let recentImagesDefaultsKey = "arcimage.macos.recentImages"
 
     public let quickLookCacheDirectory: URL
 
@@ -281,6 +321,31 @@ public final class MacAppState {
             self.enabledFinderQuickActions = Set(savedActionStrings.compactMap(FinderQuickActionKind.init(rawValue:)))
         } else {
             self.enabledFinderQuickActions = Set(FinderQuickActionKind.allCases)
+        }
+
+        self.autoCheckUpdates = userDefaults.object(forKey: Self.autoCheckUpdatesKey) as? Bool ?? true
+        let defaultIncludeBeta = MacUpdateService.currentAppVersion.contains("-")
+        self.includeBetaUpdates = userDefaults.object(forKey: Self.includeBetaUpdatesKey) as? Bool ?? defaultIncludeBeta
+
+        let fm = FileManager.default
+        if let recArcData = userDefaults.data(forKey: Self.recentArchivesDefaultsKey),
+           let decodedArc = try? JSONDecoder().decode([MacRecentArchiveItem].self, from: recArcData) {
+            self.recentArchives = Array(
+                decodedArc.filter { fm.fileExists(atPath: $0.standardizedPath) }
+                    .prefix(Self.maxRecentArchives)
+            )
+        } else {
+            self.recentArchives = []
+        }
+
+        if let recImgData = userDefaults.data(forKey: Self.recentImagesDefaultsKey),
+           let decodedImg = try? JSONDecoder().decode([MacRecentImageItem].self, from: recImgData) {
+            self.recentImages = Array(
+                decodedImg.filter { fm.fileExists(atPath: $0.standardizedPath) }
+                    .prefix(Self.maxRecentImages)
+            )
+        } else {
+            self.recentImages = []
         }
 
         self.compressionConfig = MacCompressionConfig(
@@ -495,6 +560,7 @@ public final class MacAppState {
                 self.pendingPasswordQuickLookEntryPath = nil
                 self.passwordErrorText = nil
                 self.isArchiveBusy = false
+                self.recordRecentArchive(url: std, action: .opened)
                 if autoExtractAll {
                     self.extractCurrentArchive(onlySelected: false, password: password)
                 }
@@ -539,6 +605,7 @@ public final class MacAppState {
                     )
                 }.value
                 self.isArchiveBusy = false
+                self.recordRecentArchive(url: outputURL, action: .created)
                 self.postStatus("Archive created: \(outputURL.lastPathComponent)", isError: false, revealURL: outputURL)
                 self.reloadCurrentDirectory()
             } catch {
@@ -572,6 +639,7 @@ public final class MacAppState {
                 self.pendingPasswordArchiveURL = nil
                 self.pendingPasswordQuickLookEntryPath = nil
                 self.passwordErrorText = nil
+                self.recordRecentArchive(url: archiveURL, action: .extracted)
                 self.postStatus("Extracted to \(extractedURL.lastPathComponent)", isError: false, revealURL: extractedURL)
                 self.reloadCurrentDirectory()
                 if self.revealAfterExtraction {
@@ -621,6 +689,19 @@ public final class MacAppState {
         }
         if let first = loaded.first {
             imageDestinationDirectory = first.url.deletingLastPathComponent()
+        }
+        if !loaded.isEmpty {
+            let recentItems = loaded.map { item in
+                MacRecentImageItem(
+                    url: item.url,
+                    name: item.name,
+                    width: item.originalWidth,
+                    height: item.originalHeight,
+                    sizeBytes: item.originalSizeBytes,
+                    action: .opened
+                )
+            }
+            recordRecentImages(recentItems)
         }
     }
 
@@ -681,10 +762,30 @@ public final class MacAppState {
                 self.imageProgressFraction = Double(index + 1) / Double(activeItems.count)
             }
 
+            var convertedRecentItems: [MacRecentImageItem] = []
             for idx in self.imageBatchItems.indices {
                 if let replacement = updatedByID[self.imageBatchItems[idx].id] {
                     self.imageBatchItems[idx] = replacement
+                    if let outURL = replacement.actualOutputURL {
+                        let fallbackDims = cfg.targetDimensions(
+                            originalWidth: replacement.originalWidth,
+                            originalHeight: replacement.originalHeight
+                        )
+                        convertedRecentItems.append(
+                            MacRecentImageItem(
+                                url: outURL,
+                                width: replacement.outputWidth ?? fallbackDims.0,
+                                height: replacement.outputHeight ?? fallbackDims.1,
+                                sizeBytes: replacement.actualOutputBytes ?? MacFileService.recursiveFileSize(at: outURL),
+                                formatLabel: cfg.outputFormat.displayName,
+                                action: .converted
+                            )
+                        )
+                    }
                 }
+            }
+            if !convertedRecentItems.isEmpty {
+                self.recordRecentImages(convertedRecentItems)
             }
             self.isImageBatchBusy = false
             self.postStatus(
@@ -1027,5 +1128,128 @@ public final class MacAppState {
         } catch {
             postStatus(error.localizedDescription, isError: true)
         }
+    }
+
+    // MARK: - Apple-Compliant Automatic & Manual Update Checks
+
+    public func performStartupUpdateCheckIfEnabled(nowEpoch: TimeInterval = Date().timeIntervalSince1970) {
+        guard !hasPerformedStartupUpdateCheck else { return }
+        hasPerformedStartupUpdateCheck = true
+        guard autoCheckUpdates else { return }
+
+        if MacUpdateService.isMacAppStoreBuild() {
+            updateStatus = .managedByMacAppStore(currentVersion: currentVersionName)
+            return
+        }
+
+        let lastCheck = userDefaults.double(forKey: Self.lastAutoUpdateCheckEpochKey)
+        guard (nowEpoch - lastCheck) >= Self.autoUpdateCooldownSeconds else { return }
+        userDefaults.set(nowEpoch, forKey: Self.lastAutoUpdateCheckEpochKey)
+
+        let includeBeta = includeBetaUpdates
+        let currentVer = currentVersionName
+        Task {
+            let result = await MacUpdateService.checkForUpdates(
+                currentVersion: currentVer,
+                includeBeta: includeBeta
+            )
+            self.updateStatus = result
+            if case .updateAvailable = result {
+                self.showUpdateSheet = true
+            }
+        }
+    }
+
+    public func checkForUpdatesManually() {
+        updateStatus = .checking
+        userDefaults.set(Date().timeIntervalSince1970, forKey: Self.lastAutoUpdateCheckEpochKey)
+        let includeBeta = includeBetaUpdates
+        let currentVer = currentVersionName
+        Task {
+            let result = await MacUpdateService.checkForUpdates(
+                currentVersion: currentVer,
+                includeBeta: includeBeta
+            )
+            self.updateStatus = result
+        }
+    }
+
+    // MARK: - Archive Manager & Picture Studio Recents Management
+
+    public func recordRecentArchive(url: URL, action: MacRecentArchiveAction) {
+        let std = url.standardizedFileURL
+        guard FileManager.default.fileExists(atPath: std.path) else { return }
+        let size = MacFileService.recursiveFileSize(at: std)
+        let entry = MacRecentArchiveItem(url: std, sizeBytes: size, action: action)
+        var updated = recentArchives.filter { $0.standardizedPath != entry.standardizedPath }
+        updated.insert(entry, at: 0)
+        if updated.count > Self.maxRecentArchives {
+            updated = Array(updated.prefix(Self.maxRecentArchives))
+        }
+        recentArchives = updated
+    }
+
+    public func removeRecentArchive(id: String) {
+        recentArchives.removeAll { $0.id == id }
+    }
+
+    public func clearRecentArchives() {
+        recentArchives.removeAll()
+    }
+
+    public func pruneMissingRecents() {
+        let fm = FileManager.default
+        let validArchives = recentArchives.filter { fm.fileExists(atPath: $0.standardizedPath) }
+        if validArchives.count != recentArchives.count {
+            recentArchives = validArchives
+        }
+        let validImages = recentImages.filter { fm.fileExists(atPath: $0.standardizedPath) }
+        if validImages.count != recentImages.count {
+            recentImages = validImages
+        }
+    }
+
+    public func recordRecentImages(_ items: [MacRecentImageItem]) {
+        guard !items.isEmpty else { return }
+        let fm = FileManager.default
+        var updated = recentImages
+        for item in items.reversed() where fm.fileExists(atPath: item.standardizedPath) {
+            updated.removeAll { $0.standardizedPath == item.standardizedPath }
+            updated.insert(item, at: 0)
+        }
+        if updated.count > Self.maxRecentImages {
+            updated = Array(updated.prefix(Self.maxRecentImages))
+        }
+        recentImages = updated
+    }
+
+    public func recordRecentImageURLs(_ urls: [URL], action: MacRecentImageAction) {
+        let batch = MacImageService.loadBatchItems(from: urls)
+        let items = batch.map { loaded in
+            MacRecentImageItem(
+                url: loaded.url,
+                name: loaded.name,
+                width: loaded.originalWidth,
+                height: loaded.originalHeight,
+                sizeBytes: loaded.originalSizeBytes,
+                action: action
+            )
+        }
+        recordRecentImages(items)
+    }
+
+    public func removeRecentImage(id: String) {
+        recentImages.removeAll { $0.id == id }
+    }
+
+    public func clearRecentImages() {
+        recentImages.removeAll()
+    }
+
+    public func loadAllRecentImagesIntoBatch() {
+        pruneMissingRecents()
+        let urls = recentImages.map(\.url)
+        guard !urls.isEmpty else { return }
+        routeImagesToStudio(urls)
     }
 }

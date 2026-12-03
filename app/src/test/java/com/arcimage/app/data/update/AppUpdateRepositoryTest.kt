@@ -18,7 +18,11 @@ class AppUpdateRepositoryTest {
         assertTrue(SemanticVersion.isNewer("1.1.0", "1.0.0"))
         assertTrue(SemanticVersion.isNewer("v2.0.0", "1.9.9"))
         assertTrue(SemanticVersion.isNewer("1.1.1", "1.1.0"))
+        assertTrue(SemanticVersion.isNewer("2.0.0-beta.2", "2.0.0-beta.1"))
+        assertTrue(SemanticVersion.isNewer("2.0.0", "2.0.0-beta.2"))
         assertFalse(SemanticVersion.isNewer("1.0.0", "1.0.0"))
+        assertFalse(SemanticVersion.isNewer("2.0.0-beta.2", "2.0.0-beta.2"))
+        assertFalse(SemanticVersion.isNewer("2.0.0-beta.1", "2.0.0"))
         assertFalse(SemanticVersion.isNewer("1.0.0", "1.1.0"))
     }
 
@@ -87,5 +91,40 @@ class AppUpdateRepositoryTest {
         assertFalse(repo.isAutoCheckEnabled())
         repo.setAutoCheckEnabled(true)
         assertTrue(repo.isAutoCheckEnabled())
+    }
+
+    @Test
+    fun `parseGithubLatestReleaseJson supports release array and beta toggle`() {
+        val listJson = """
+            [
+              {
+                "tag_name": "v2.0.0-beta.3",
+                "draft": false,
+                "prerelease": true,
+                "html_url": "https://github.com/petrosvassiliou/ArcImage/releases/tag/v2.0.0-beta.3",
+                "body": "Recents strips and Play Protect safe beta updates."
+              },
+              {
+                "tag_name": "v1.9.0",
+                "draft": false,
+                "prerelease": false,
+                "html_url": "https://github.com/petrosvassiliou/ArcImage/releases/tag/v1.9.0"
+              }
+            ]
+        """.trimIndent()
+
+        assertFalse(parseGithubLatestReleaseJson(listJson, "2.0.0-beta.2", includeBeta = false).hasUpdate)
+
+        val betaResult = parseGithubLatestReleaseJson(listJson, "2.0.0-beta.2", includeBeta = true)
+        assertTrue(betaResult is UpdateCheckResult.ReleasePageUpdateAvailable)
+        val available = betaResult as UpdateCheckResult.ReleasePageUpdateAvailable
+        assertEquals("2.0.0-beta.3", available.latestVersion)
+        assertTrue(available.isPrerelease)
+
+        val context = RuntimeEnvironment.getApplication()
+        val betaBuildRepo = AppUpdateRepositoryImpl(context, currentVersionOverride = "2.0.0-beta.2")
+        assertTrue(betaBuildRepo.isIncludeBetaEnabled())
+        betaBuildRepo.setIncludeBetaEnabled(false)
+        assertFalse(betaBuildRepo.isIncludeBetaEnabled())
     }
 }

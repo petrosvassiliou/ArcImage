@@ -189,4 +189,14 @@
     <string name="update_ready_restart">Update geladen — Zum Anwenden neu starten</string>
     <string name="update_check_failed">Update-Prüfung derzeit nicht möglich</string>
     <string name="update_play_protect_note">Updates erfolgen über Google Play oder den Systembrowser mit vollständiger Google Play Protect-Prüfung.</string>
+    <string name="update_include_beta_label">Beta-Updates einschließen</string>
+    <string name="update_include_beta_desc">Vorabversionen (Beta) erhalten, sobald verfügbar</string>
+    <string name="recents_archives_title">Zuletzt verwendete Archive</string>
+    <string name="recents_images_title">Zuletzt verwendete Bilder</string>
+    <string name="recents_clear">Leeren</string>
+    <string name="recents_add_all">Alle hinzufügen</string>
+    <string name="recents_badge_opened">Geöffnet</string>
+    <string name="recents_badge_created">Erstellt</string>
+    <string name="recents_badge_extracted">Entpackt</string>
+    <string name="recents_badge_converted">Konvertiert</string>
 </resources>

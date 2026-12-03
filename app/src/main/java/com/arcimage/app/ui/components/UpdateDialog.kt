@@ -39,9 +39,11 @@ import com.arcimage.app.data.update.UpdateCheckResult
 fun AppUpdateDialog(
     currentVersion: String,
     autoCheckEnabled: Boolean,
+    includeBetaEnabled: Boolean = false,
     isChecking: Boolean,
     lastResult: UpdateCheckResult?,
     onToggleAutoCheck: (Boolean) -> Unit,
+    onToggleIncludeBeta: (Boolean) -> Unit = {},
     onCheckNow: () -> Unit,
     onInstallUpdate: (UpdateCheckResult) -> Unit,
     onDismiss: () -> Unit
@@ -244,6 +246,38 @@ fun AppUpdateDialog(
                         Switch(
                             checked = autoCheckEnabled,
                             onCheckedChange = onToggleAutoCheck
+                        )
+                    }
+                }
+
+                // Beta channel toggle
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = stringResource(R.string.update_include_beta_label),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = stringResource(R.string.update_include_beta_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = includeBetaEnabled,
+                            onCheckedChange = onToggleIncludeBeta
                         )
                     }
                 }

@@ -51,6 +51,11 @@ struct ImageStudioWorkspaceView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
 
+                if !state.recentImages.isEmpty && !state.isImageBatchBusy {
+                    RecentImagesGlassStrip(state: state)
+                        .padding(.horizontal, 20)
+                }
+
                 if state.isImageBatchBusy {
                     VStack(spacing: 12) {
                         ProgressView(value: state.imageProgressFraction)
@@ -153,6 +158,9 @@ struct ImageStudioWorkspaceView: View {
                 }
                 .padding(.bottom, 16)
             }
+        }
+        .onAppear {
+            state.pruneMissingRecents()
         }
     }
 
@@ -285,5 +293,137 @@ private struct MacImageBatchCard: View {
             Divider()
             Button("Remove from Batch", role: .destructive, action: onRemove)
         }
+    }
+}
+
+// MARK: - Recent Pictures Liquid Glass Strip
+
+private struct RecentImagesGlassStrip: View {
+    @Bindable var state: MacAppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Label("Recent Pictures", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Text("\(state.recentImages.count)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: .capsule)
+
+                Spacer()
+
+                Button {
+                    state.loadAllRecentImagesIntoBatch()
+                } label: {
+                    Label("Add All", systemImage: "plus.rectangle.on.rectangle")
+                        .font(.caption.weight(.semibold))
+                }
+                .buttonStyle(.glass)
+
+                Button("Clear") {
+                    withAnimation(.snappy) {
+                        state.clearRecentImages()
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(state.recentImages) { item in
+                        let inBatch = state.imageBatchItems.contains { $0.id == item.standardizedPath }
+                        HStack(spacing: 9) {
+                            MacThumbnailView(url: item.url, kind: .image, size: 38)
+                                .frame(width: 40, height: 40)
+                                .background(.quaternary.opacity(0.45), in: .rect(cornerRadius: 9))
+                                .clipShape(.rect(cornerRadius: 9))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name)
+                                    .font(.callout.weight(.semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+
+                                HStack(spacing: 5) {
+                                    Text(item.action.rawValue)
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(item.action == .converted ? .green : Color.accentColor)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(
+                                            (item.action == .converted ? Color.green : Color.accentColor).opacity(0.14),
+                                            in: .capsule
+                                        )
+
+                                    if item.width > 0 && item.height > 0 {
+                                        Text("\(item.width)×\(item.height)")
+                                            .font(.caption2.monospacedDigit())
+                                            .foregroundStyle(.secondary)
+                                    }
+
+                                    Text("• \(MacByteFormatter.format(item.sizeBytes))")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: 195, alignment: .leading)
+
+                            Button {
+                                withAnimation(.snappy) {
+                                    state.removeRecentImage(id: item.id)
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove from Recents")
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(inBatch ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                        )
+                        .contentShape(.rect)
+                        .onTapGesture(count: 2) {
+                            state.quickLookURL = item.url
+                        }
+                        .simultaneousGesture(
+                            TapGesture(count: 1).onEnded {
+                                state.routeImagesToStudio([item.url])
+                            }
+                        )
+                        .contextMenu {
+                            Button("Add to Batch") {
+                                state.routeImagesToStudio([item.url])
+                            }
+                            Button(state.strings.quickLook) {
+                                state.quickLookURL = item.url
+                            }
+                            Button(state.strings.revealInFinder) {
+                                MacFileService.revealInFinder([item.url])
+                            }
+                            Divider()
+                            Button("Remove from Recents", role: .destructive) {
+                                state.removeRecentImage(id: item.id)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
 }

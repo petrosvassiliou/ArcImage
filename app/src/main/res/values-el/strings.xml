@@ -189,4 +189,14 @@
     <string name="update_ready_restart">Η ενημέρωση ολοκληρώθηκε — Επανεκκίνηση για εφαρμογή</string>
     <string name="update_check_failed">Αδυναμία ελέγχου ενημερώσεων αυτή τη στιγμή</string>
     <string name="update_play_protect_note">Οι ενημερώσεις παρέχονται μέσω Google Play ή του προγράμματος περιήγησης με πλήρη έλεγχο Google Play Protect.</string>
+    <string name="update_include_beta_label">Συμπερίληψη ενημερώσεων Beta</string>
+    <string name="update_include_beta_desc">Λήψη δοκιμαστικών εκδόσεων Beta όταν είναι διαθέσιμες</string>
+    <string name="recents_archives_title">Πρόσφατες αρχειοθήκες</string>
+    <string name="recents_images_title">Πρόσφατες εικόνες</string>
+    <string name="recents_clear">Εκκαθάριση</string>
+    <string name="recents_add_all">Προσθήκη όλων</string>
+    <string name="recents_badge_opened">Ανοίχθηκε</string>
+    <string name="recents_badge_created">Δημιουργήθηκε</string>
+    <string name="recents_badge_extracted">Αποσυμπιέστηκε</string>
+    <string name="recents_badge_converted">Μετατράπηκε</string>
 </resources>

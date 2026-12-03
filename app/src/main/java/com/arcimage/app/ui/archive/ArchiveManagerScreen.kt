@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,6 +44,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NoteAdd
@@ -61,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -84,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arcimage.app.R
 import com.arcimage.app.data.files.DeviceFileRepository
+import com.arcimage.app.data.recents.RecentArchiveAction
+import com.arcimage.app.data.recents.RecentArchiveRecord
 import com.arcimage.app.data.util.DocumentUriHelper
 import com.arcimage.app.model.ArchiveEntryItem
 import com.arcimage.app.model.ArchiveFormat
@@ -274,6 +279,13 @@ fun ArchiveManagerScreen(
                         onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
                         onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
                         onDismissBanner = { viewModel.dismissBanner() },
+                        onOpenRecentArchive = { rec ->
+                            runCatching { Uri.parse(rec.uriString) }.getOrNull()?.let {
+                                viewModel.openArchiveForInspection(it)
+                            }
+                        },
+                        onRemoveRecentArchive = { viewModel.removeRecentArchive(it) },
+                        onClearRecentArchives = { viewModel.clearRecentArchives() },
                         modifier = Modifier.weight(1.05f).fillMaxWidth()
                     )
 
@@ -342,6 +354,13 @@ fun ArchiveManagerScreen(
                         onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
                         onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
                         onDismissBanner = { viewModel.dismissBanner() },
+                        onOpenRecentArchive = { rec ->
+                            runCatching { Uri.parse(rec.uriString) }.getOrNull()?.let {
+                                viewModel.openArchiveForInspection(it)
+                            }
+                        },
+                        onRemoveRecentArchive = { viewModel.removeRecentArchive(it) },
+                        onClearRecentArchives = { viewModel.clearRecentArchives() },
                         modifier = contentModifier
                     )
                 }
@@ -373,7 +392,14 @@ fun ArchiveManagerScreen(
                     onOpenCompressDialog = { viewModel.setCompressionDialogVisible(true) },
                     onExtractAll = { viewModel.startExtraction(extractOnlySelected = false) },
                     onExtractSelected = { viewModel.startExtraction(extractOnlySelected = true) },
-                    onDismissBanner = { viewModel.dismissBanner() }
+                    onDismissBanner = { viewModel.dismissBanner() },
+                    onOpenRecentArchive = { rec ->
+                        runCatching { Uri.parse(rec.uriString) }.getOrNull()?.let {
+                            viewModel.openArchiveForInspection(it)
+                        }
+                    },
+                    onRemoveRecentArchive = { viewModel.removeRecentArchive(it) },
+                    onClearRecentArchives = { viewModel.clearRecentArchives() }
                 )
             }
         }
@@ -784,6 +810,9 @@ private fun ArchiveMainContentsArea(
     onExtractAll: () -> Unit,
     onExtractSelected: () -> Unit,
     onDismissBanner: () -> Unit,
+    onOpenRecentArchive: (RecentArchiveRecord) -> Unit = {},
+    onRemoveRecentArchive: (String) -> Unit = {},
+    onClearRecentArchives: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isCompress = uiState.mode == ArchiveWorkspaceMode.COMPRESS
@@ -798,6 +827,16 @@ private fun ArchiveMainContentsArea(
             banner = uiState.bannerMessage,
             onDismiss = onDismissBanner
         )
+
+        if (uiState.recentArchives.isNotEmpty()) {
+            RecentArchivesStrip(
+                items = uiState.recentArchives,
+                activeArchiveUriString = uiState.currentArchiveUri?.toString(),
+                onOpen = onOpenRecentArchive,
+                onRemove = onRemoveRecentArchive,
+                onClearAll = onClearRecentArchives
+            )
+        }
 
         if (hasItems) {
             Row(
@@ -997,7 +1036,10 @@ private fun ArchiveCompactLayout(
     onOpenCompressDialog: () -> Unit,
     onExtractAll: () -> Unit,
     onExtractSelected: () -> Unit,
-    onDismissBanner: () -> Unit
+    onDismissBanner: () -> Unit,
+    onOpenRecentArchive: (RecentArchiveRecord) -> Unit = {},
+    onRemoveRecentArchive: (String) -> Unit = {},
+    onClearRecentArchives: () -> Unit = {}
 ) {
     val isCompress = uiState.mode == ArchiveWorkspaceMode.COMPRESS
 
@@ -1078,6 +1120,9 @@ private fun ArchiveCompactLayout(
             onExtractAll = onExtractAll,
             onExtractSelected = onExtractSelected,
             onDismissBanner = onDismissBanner,
+            onOpenRecentArchive = onOpenRecentArchive,
+            onRemoveRecentArchive = onRemoveRecentArchive,
+            onClearRecentArchives = onClearRecentArchives,
             modifier = Modifier.weight(1f)
         )
 
@@ -1393,6 +1438,145 @@ private fun ArchiveEntryRow(
                         onSelectAll()
                     }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentArchivesStrip(
+    items: List<RecentArchiveRecord>,
+    activeArchiveUriString: String?,
+    onOpen: (RecentArchiveRecord) -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.recents_archives_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = items.size.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onClearAll,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.recents_clear),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                items(items, key = { it.uriString }) { record ->
+                    val isActive = record.uriString == activeArchiveUriString
+                    val badgeText = when (record.action) {
+                        RecentArchiveAction.OPENED -> stringResource(R.string.recents_badge_opened)
+                        RecentArchiveAction.CREATED -> stringResource(R.string.recents_badge_created)
+                        RecentArchiveAction.EXTRACTED -> stringResource(R.string.recents_badge_extracted)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isActive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = BorderStroke(
+                            width = if (isActive) 1.5.dp else 1.dp,
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onOpen(record) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FolderZip,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(modifier = Modifier.width(156.dp)) {
+                                Text(
+                                    text = record.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${record.formatLabel} • $badgeText" +
+                                        if (record.sizeBytes > 0L) {
+                                            " • ${FileSizeFormatter.formatBytes(record.sizeBytes)}"
+                                        } else {
+                                            ""
+                                        },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemove(record.uriString) },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_remove),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

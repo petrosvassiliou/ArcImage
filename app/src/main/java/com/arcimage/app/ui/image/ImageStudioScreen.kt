@@ -9,6 +9,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,9 +25,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items as lazyRowItems
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +44,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PhotoSizeSelectLarge
@@ -62,6 +66,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.adaptive.layout.AnimatedPane
 import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
@@ -97,6 +102,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.arcimage.app.R
 import com.arcimage.app.data.files.DeviceFileRepository
+import com.arcimage.app.data.recents.RecentImageAction
+import com.arcimage.app.data.recents.RecentImageRecord
 import com.arcimage.app.data.util.DocumentUriHelper
 import com.arcimage.app.model.FileSizeFormatter
 import com.arcimage.app.model.ImageBatchItem
@@ -267,6 +274,14 @@ fun ImageStudioScreen(
                     onRemoveSingle = { viewModel.removeItem(it) },
                     onProcessBatch = { viewModel.processBatch() },
                     onDismissBanner = { viewModel.dismissBanner() },
+                    onAddRecentImage = { rec ->
+                        runCatching { Uri.parse(rec.uriString) }.getOrNull()?.let {
+                            viewModel.addImages(listOf(it))
+                        }
+                    },
+                    onAddAllRecentImages = { viewModel.addAllRecentImages() },
+                    onRemoveRecentImage = { viewModel.removeRecentImage(it) },
+                    onClearRecentImages = { viewModel.clearRecentImages() },
                     modifier = Modifier.weight(1f)
                 )
 
@@ -323,7 +338,15 @@ fun ImageStudioScreen(
                             onToggleSelect = { viewModel.toggleSelection(it) },
                             onRemoveSingle = { viewModel.removeItem(it) },
                             onProcessBatch = { viewModel.processBatch() },
-                            onDismissBanner = { viewModel.dismissBanner() }
+                            onDismissBanner = { viewModel.dismissBanner() },
+                            onAddRecentImage = { rec ->
+                                runCatching { Uri.parse(rec.uriString) }.getOrNull()?.let {
+                                    viewModel.addImages(listOf(it))
+                                }
+                            },
+                            onAddAllRecentImages = { viewModel.addAllRecentImages() },
+                            onRemoveRecentImage = { viewModel.removeRecentImage(it) },
+                            onClearRecentImages = { viewModel.clearRecentImages() }
                         )
                     }
                 },
@@ -402,6 +425,10 @@ private fun ImageBatchMasterPane(
     onRemoveSingle: (String) -> Unit,
     onProcessBatch: () -> Unit,
     onDismissBanner: () -> Unit,
+    onAddRecentImage: (RecentImageRecord) -> Unit = {},
+    onAddAllRecentImages: () -> Unit = {},
+    onRemoveRecentImage: (String) -> Unit = {},
+    onClearRecentImages: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -481,6 +508,17 @@ private fun ImageBatchMasterPane(
             banner = uiState.bannerMessage,
             onDismiss = onDismissBanner
         )
+
+        if (uiState.recentImages.isNotEmpty()) {
+            RecentPicturesStrip(
+                items = uiState.recentImages,
+                queuedUriStrings = uiState.batchItems.map { it.uri.toString() }.toSet(),
+                onAddSingle = onAddRecentImage,
+                onAddAll = onAddAllRecentImages,
+                onRemove = onRemoveRecentImage,
+                onClearAll = onClearRecentImages
+            )
+        }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (uiState.batchItems.isEmpty()) {
@@ -1117,6 +1155,163 @@ private fun ImageSettingsDetailPane(
                     Icon(Icons.Rounded.PhotoSizeSelectLarge, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(stringResource(R.string.image_process_batch, targetCount))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecentPicturesStrip(
+    items: List<RecentImageRecord>,
+    queuedUriStrings: Set<String>,
+    onAddSingle: (RecentImageRecord) -> Unit,
+    onAddAll: () -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = stringResource(R.string.recents_images_title),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer
+                ) {
+                    Text(
+                        text = items.size.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = onAddAll,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.recents_add_all),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                TextButton(
+                    onClick = onClearAll,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.recents_clear),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 2.dp)
+            ) {
+                lazyRowItems(items, key = { it.uriString }) { record ->
+                    val isQueued = record.uriString in queuedUriStrings
+                    val badgeText = when (record.action) {
+                        RecentImageAction.OPENED -> stringResource(R.string.recents_badge_opened)
+                        RecentImageAction.CONVERTED -> stringResource(R.string.recents_badge_converted)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isQueued) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        border = BorderStroke(
+                            width = if (isQueued) 1.5.dp else 1.dp,
+                            color = if (isQueued) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            }
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onAddSingle(record) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AsyncImage(
+                                model = record.uriString,
+                                contentDescription = record.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                            )
+                            Column(modifier = Modifier.width(152.dp)) {
+                                Text(
+                                    text = record.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val dimsText = if (record.width > 0 && record.height > 0) {
+                                    " • ${record.width}×${record.height}"
+                                } else {
+                                    ""
+                                }
+                                val sizeText = if (record.sizeBytes > 0L) {
+                                    " • ${FileSizeFormatter.formatBytes(record.sizeBytes)}"
+                                } else {
+                                    ""
+                                }
+                                Text(
+                                    text = "$badgeText$dimsText$sizeText",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { onRemove(record.uriString) },
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.action_remove),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

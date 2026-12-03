@@ -260,6 +260,7 @@ struct FilesWorkspaceView: View {
                 FinderQuickActionsManager.performQuickImageOperation(mode: mode, urls: urls, revealInFinder: false)
             }.value
             if let first = created.first {
+                state.recordRecentImageURLs(created, action: .converted)
                 state.reloadCurrentDirectory()
                 state.postStatus("Created \(created.count) converted image(s)", isError: false, revealURL: first)
             }

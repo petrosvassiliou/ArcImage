@@ -557,9 +557,11 @@ fun ArcImageShell(
         AppUpdateDialog(
             currentVersion = shellState.currentVersionName,
             autoCheckEnabled = shellState.autoCheckUpdates,
+            includeBetaEnabled = shellState.includeBetaUpdates,
             isChecking = shellState.isCheckingUpdate,
             lastResult = shellState.updateCheckResult,
             onToggleAutoCheck = { shellViewModel.setAutoCheckUpdates(it) },
+            onToggleIncludeBeta = { shellViewModel.setIncludeBetaUpdates(it) },
             onCheckNow = { shellViewModel.checkForUpdatesManually() },
             onInstallUpdate = { result ->
                 (context as? Activity)?.let { activity ->

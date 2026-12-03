@@ -190,4 +190,14 @@
     <string name="update_ready_restart">Update downloaded — Restart to apply</string>
     <string name="update_check_failed">Unable to check for updates right now</string>
     <string name="update_play_protect_note">Updates are delivered via Google Play or your system browser with full Google Play Protect verification.</string>
+    <string name="update_include_beta_label">Include Beta updates</string>
+    <string name="update_include_beta_desc">Receive pre-release Beta builds when available</string>
+    <string name="recents_archives_title">Recent Archives</string>
+    <string name="recents_images_title">Recent Pictures</string>
+    <string name="recents_clear">Clear</string>
+    <string name="recents_add_all">Add All</string>
+    <string name="recents_badge_opened">Opened</string>
+    <string name="recents_badge_created">Created</string>
+    <string name="recents_badge_extracted">Extracted</string>
+    <string name="recents_badge_converted">Converted</string>
 </resources>

@@ -634,3 +634,86 @@ public enum MacByteFormatter {
         return "\(rounded)%"
     }
 }
+
+// MARK: - Archive Manager & Picture Studio Recents Models
+
+public enum MacRecentArchiveAction: String, Codable, Sendable {
+    case opened = "Opened"
+    case created = "Created"
+    case extracted = "Extracted"
+}
+
+public struct MacRecentArchiveItem: Identifiable, Codable, Hashable, Sendable {
+    public var id: String { standardizedPath }
+    public let standardizedPath: String
+    public let name: String
+    public let formatLabel: String
+    public let sizeBytes: Int64
+    public let action: MacRecentArchiveAction
+    public let lastAccessed: Date
+
+    public init(
+        url: URL,
+        name: String? = nil,
+        formatLabel: String? = nil,
+        sizeBytes: Int64,
+        action: MacRecentArchiveAction,
+        lastAccessed: Date = Date()
+    ) {
+        let std = url.standardizedFileURL
+        self.standardizedPath = std.path
+        self.name = name ?? std.lastPathComponent
+        self.formatLabel = formatLabel
+            ?? MacArchiveFormat.detect(fileName: std.lastPathComponent)?.fileExtension.uppercased()
+            ?? "ARCHIVE"
+        self.sizeBytes = sizeBytes
+        self.action = action
+        self.lastAccessed = lastAccessed
+    }
+
+    public var url: URL {
+        URL(fileURLWithPath: standardizedPath).standardizedFileURL
+    }
+}
+
+public enum MacRecentImageAction: String, Codable, Sendable {
+    case opened = "Opened"
+    case converted = "Converted"
+}
+
+public struct MacRecentImageItem: Identifiable, Codable, Hashable, Sendable {
+    public var id: String { standardizedPath }
+    public let standardizedPath: String
+    public let name: String
+    public let width: Int
+    public let height: Int
+    public let sizeBytes: Int64
+    public let formatLabel: String
+    public let action: MacRecentImageAction
+    public let lastAccessed: Date
+
+    public init(
+        url: URL,
+        name: String? = nil,
+        width: Int,
+        height: Int,
+        sizeBytes: Int64,
+        formatLabel: String? = nil,
+        action: MacRecentImageAction,
+        lastAccessed: Date = Date()
+    ) {
+        let std = url.standardizedFileURL
+        self.standardizedPath = std.path
+        self.name = name ?? std.lastPathComponent
+        self.width = width
+        self.height = height
+        self.sizeBytes = sizeBytes
+        self.formatLabel = formatLabel ?? std.pathExtension.uppercased()
+        self.action = action
+        self.lastAccessed = lastAccessed
+    }
+
+    public var url: URL {
+        URL(fileURLWithPath: standardizedPath).standardizedFileURL
+    }
+}

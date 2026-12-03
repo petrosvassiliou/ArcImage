@@ -189,4 +189,14 @@
     <string name="update_ready_restart">Actualización descargada — Reiniciar para aplicar</string>
     <string name="update_check_failed">No se pueden buscar actualizaciones en este momento</string>
     <string name="update_play_protect_note">Las actualizaciones se entregan mediante Google Play o el navegador del sistema con verificación de Google Play Protect.</string>
+    <string name="update_include_beta_label">Incluir actualizaciones Beta</string>
+    <string name="update_include_beta_desc">Recibir versiones preliminares Beta cuando estén disponibles</string>
+    <string name="recents_archives_title">Archivos recientes</string>
+    <string name="recents_images_title">Imágenes recientes</string>
+    <string name="recents_clear">Borrar</string>
+    <string name="recents_add_all">Añadir todo</string>
+    <string name="recents_badge_opened">Abierto</string>
+    <string name="recents_badge_created">Creado</string>
+    <string name="recents_badge_extracted">Extraído</string>
+    <string name="recents_badge_converted">Convertida</string>
 </resources>

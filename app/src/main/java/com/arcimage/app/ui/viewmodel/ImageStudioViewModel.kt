@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.arcimage.app.R
 import com.arcimage.app.data.image.ImageRepository
+import com.arcimage.app.data.recents.RecentImageAction
+import com.arcimage.app.data.recents.RecentImageRecord
+import com.arcimage.app.data.recents.RecentsRepository
 import com.arcimage.app.model.FileSizeFormatter
 import com.arcimage.app.model.ImageBatchItem
 import com.arcimage.app.model.ImageBatchProgress
@@ -30,7 +33,8 @@ data class ImageStudioUiState(
     val destinationTreeUri: Uri? = null,
     val destinationLabel: String? = null,
     val activeProgress: ImageBatchProgress? = null,
-    val bannerMessage: UiBannerMessage.ResourceMessage? = null
+    val bannerMessage: UiBannerMessage.ResourceMessage? = null,
+    val recentImages: List<RecentImageRecord> = emptyList()
 ) {
     val totalOriginalBytes: Long
         get() = batchItems.sumOf { it.originalSizeBytes }
@@ -41,7 +45,8 @@ data class ImageStudioUiState(
 
 class ImageStudioViewModel(
     private val imageRepository: ImageRepository,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val recentsRepository: RecentsRepository? = null
 ) : ViewModel() {
 
     companion object {
@@ -55,6 +60,16 @@ class ImageStudioViewModel(
 
     private val _uiState = MutableStateFlow(restoreFromSavedState())
     val uiState: StateFlow<ImageStudioUiState> = _uiState.asStateFlow()
+
+    init {
+        recentsRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.recentImages.collect { recents ->
+                    _uiState.update { it.copy(recentImages = recents) }
+                }
+            }
+        }
+    }
 
     private fun restoreFromSavedState(): ImageStudioUiState {
         val items = savedStateHandle.get<ArrayList<ImageBatchItem>>(KEY_BATCH_ITEMS) ?: emptyList()
@@ -87,6 +102,19 @@ class ImageStudioViewModel(
         viewModelScope.launch {
             val loaded = imageRepository.loadBatchItems(uris)
             if (loaded.isEmpty()) return@launch
+            recentsRepository?.recordImages(
+                loaded.map { item ->
+                    RecentImageRecord(
+                        uriString = item.uri.toString(),
+                        name = item.name,
+                        width = item.originalWidth,
+                        height = item.originalHeight,
+                        sizeBytes = item.originalSizeBytes,
+                        formatLabel = item.name.substringAfterLast('.', "IMG").uppercase(),
+                        action = RecentImageAction.OPENED
+                    )
+                }
+            )
             _uiState.update { state ->
                 val merged = (state.batchItems + loaded).distinctBy { it.id }
                 val firstImg = merged.first()
@@ -222,6 +250,27 @@ class ImageStudioViewModel(
                 val totalActualBytes = updatedMap.values.sumOf { it.actualOutputSizeBytes ?: 0L }
                 val firstShareUri = updatedMap.values.firstOrNull()?.outputUri
 
+                val convertedRecents = updatedMap.values.mapNotNull { item ->
+                    val outUri = item.outputUri ?: return@mapNotNull null
+                    val (targetW, targetH) = stateSnapshot.config.computeTargetDimensions(
+                        item.originalWidth,
+                        item.originalHeight
+                    )
+                    RecentImageRecord(
+                        uriString = outUri.toString(),
+                        name = outUri.lastPathSegment?.substringAfterLast('/')
+                            ?: "${item.name.substringBeforeLast('.')}.${stateSnapshot.config.outputFormat.extension}",
+                        width = targetW,
+                        height = targetH,
+                        sizeBytes = item.actualOutputSizeBytes ?: 0L,
+                        formatLabel = stateSnapshot.config.outputFormat.displayName,
+                        action = RecentImageAction.CONVERTED
+                    )
+                }
+                if (convertedRecents.isNotEmpty()) {
+                    recentsRepository?.recordImages(convertedRecents)
+                }
+
                 _uiState.update { cur ->
                     val updated = cur.copy(
                         activeProgress = null,
@@ -340,5 +389,22 @@ class ImageStudioViewModel(
 
     fun dismissBanner() {
         _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    fun addAllRecentImages() {
+        val uris = _uiState.value.recentImages.mapNotNull { rec ->
+            runCatching { Uri.parse(rec.uriString) }.getOrNull()
+        }
+        if (uris.isNotEmpty()) {
+            addImages(uris)
+        }
+    }
+
+    fun removeRecentImage(uriString: String) {
+        recentsRepository?.removeImage(uriString)
+    }
+
+    fun clearRecentImages() {
+        recentsRepository?.clearImages()
     }
 }

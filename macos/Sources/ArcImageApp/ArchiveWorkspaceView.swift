@@ -58,6 +58,11 @@ struct ArchiveWorkspaceView: View {
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
 
+                if !state.recentArchives.isEmpty && !state.isArchiveBusy {
+                    RecentArchivesGlassStrip(state: state)
+                        .padding(.horizontal, 20)
+                }
+
                 if state.isArchiveBusy {
                     ProgressView("Processing archive…")
                         .padding(24)
@@ -139,6 +144,9 @@ struct ArchiveWorkspaceView: View {
             )
         ) {
             ArchivePasswordSheet(state: state)
+        }
+        .onAppear {
+            state.pruneMissingRecents()
         }
     }
 
@@ -442,5 +450,122 @@ private struct ArchivePasswordSheet: View {
         }
         .padding(22)
         .frame(width: 400)
+    }
+}
+
+// MARK: - Recent Archives Liquid Glass Strip
+
+private struct RecentArchivesGlassStrip: View {
+    @Bindable var state: MacAppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Recent Archives", systemImage: "clock.arrow.circlepath")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                Text("\(state.recentArchives.count)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(.quaternary, in: .capsule)
+
+                Spacer()
+
+                Button("Clear") {
+                    withAnimation(.snappy) {
+                        state.clearRecentArchives()
+                    }
+                }
+                .font(.caption.weight(.medium))
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(state.recentArchives) { item in
+                        let isActive = state.archiveMode == .explore && state.currentArchiveURL == item.url
+                        HStack(spacing: 10) {
+                            Image(systemName: "doc.zipper")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 30, height: 30)
+                                .background(Color.accentColor.opacity(0.14), in: .rect(cornerRadius: 8))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.name)
+                                    .font(.callout.weight(.semibold))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+
+                                HStack(spacing: 5) {
+                                    Text(item.formatLabel)
+                                        .font(.system(size: 9, weight: .bold))
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(Color.accentColor.opacity(0.16), in: .capsule)
+
+                                    Text(item.action.rawValue)
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+
+                                    Text("• \(MacByteFormatter.format(item.sizeBytes))")
+                                        .font(.caption2.monospacedDigit())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .frame(maxWidth: 195, alignment: .leading)
+
+                            Button {
+                                withAnimation(.snappy) {
+                                    state.removeRecentArchive(id: item.id)
+                                }
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .buttonStyle(.plain)
+                            .help("Remove from Recents")
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(isActive ? Color.accentColor : Color.clear, lineWidth: 1.5)
+                        )
+                        .contentShape(.rect)
+                        .onTapGesture {
+                            state.openArchiveForExploration(item.url)
+                        }
+                        .contextMenu {
+                            Button("Inspect in Archive Manager") {
+                                state.openArchiveForExploration(item.url)
+                            }
+                            Button("Extract All") {
+                                state.openArchiveForExploration(item.url, autoExtractAll: true)
+                            }
+                            Button(state.strings.quickLook) {
+                                state.quickLookURL = item.url
+                            }
+                            Button(state.strings.revealInFinder) {
+                                MacFileService.revealInFinder([item.url])
+                            }
+                            Divider()
+                            Button("Remove from Recents", role: .destructive) {
+                                state.removeRecentArchive(id: item.id)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
 }

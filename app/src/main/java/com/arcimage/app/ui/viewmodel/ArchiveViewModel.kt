@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.arcimage.app.R
 import com.arcimage.app.data.archive.ArchiveRepository
 import com.arcimage.app.data.archive.SingleFileCodecRequiredException
+import com.arcimage.app.data.recents.RecentArchiveAction
+import com.arcimage.app.data.recents.RecentArchiveRecord
+import com.arcimage.app.data.recents.RecentsRepository
 import com.arcimage.app.model.ArchiveEntryItem
 import com.arcimage.app.model.ArchiveFormat
 import com.arcimage.app.model.ArchiveInvalidPasswordException
@@ -67,7 +70,8 @@ data class ArchiveUiState(
     val showCompressionDialog: Boolean = false,
     val passwordPrompt: PasswordPromptState? = null,
     val activeProgress: ArchiveOperationProgress? = null,
-    val bannerMessage: UiBannerMessage.ResourceMessage? = null
+    val bannerMessage: UiBannerMessage.ResourceMessage? = null,
+    val recentArchives: List<RecentArchiveRecord> = emptyList()
 ) {
     val filteredArchiveEntries: List<ArchiveEntryItem>
         get() = if (searchQuery.isBlank()) {
@@ -88,7 +92,8 @@ data class ArchiveUiState(
 
 class ArchiveViewModel(
     private val archiveRepository: ArchiveRepository,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val recentsRepository: RecentsRepository? = null
 ) : ViewModel() {
 
     companion object {
@@ -108,6 +113,16 @@ class ArchiveViewModel(
 
     private val _uiState = MutableStateFlow(restoreStateFromHandle())
     val uiState: StateFlow<ArchiveUiState> = _uiState.asStateFlow()
+
+    init {
+        recentsRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.recentArchives.collect { recents ->
+                    _uiState.update { it.copy(recentArchives = recents) }
+                }
+            }
+        }
+    }
 
     private fun restoreStateFromHandle(): ArchiveUiState {
         val mode = savedStateHandle.get<String>(KEY_MODE)
@@ -290,6 +305,16 @@ class ArchiveViewModel(
 
             try {
                 val entries = archiveRepository.inspectArchive(uri, password)
+                recentsRepository?.recordArchive(
+                    RecentArchiveRecord(
+                        uriString = uri.toString(),
+                        name = displayName,
+                        formatLabel = ArchiveFormat.detectFromFileName(displayName)?.extension?.uppercase()
+                            ?: "ARCHIVE",
+                        sizeBytes = archiveSizeBytes,
+                        action = RecentArchiveAction.OPENED
+                    )
+                )
                 _uiState.update { state ->
                     val updated = state.copy(
                         mode = ArchiveWorkspaceMode.EXPLORE,
@@ -436,6 +461,19 @@ class ArchiveViewModel(
                 }
                 val outName = finalProgress?.outputDisplayName
                     ?: "${config.archiveBaseName}.${config.format.extension}"
+                finalProgress?.outputUri?.let { outUri ->
+                    val createdBytes = archiveRepository.resolveSourceItems(listOf(outUri))
+                        .firstOrNull()?.sizeBytes ?: 0L
+                    recentsRepository?.recordArchive(
+                        RecentArchiveRecord(
+                            uriString = outUri.toString(),
+                            name = outName,
+                            formatLabel = config.format.extension.uppercase(),
+                            sizeBytes = createdBytes,
+                            action = RecentArchiveAction.CREATED
+                        )
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         activeProgress = null,
@@ -546,6 +584,16 @@ class ArchiveViewModel(
                 }
                 val count = finalProgress?.completedItems ?: targetEntries.size
                 val destName = finalProgress?.outputDisplayName ?: state.currentArchiveName
+                recentsRepository?.recordArchive(
+                    RecentArchiveRecord(
+                        uriString = archiveUri.toString(),
+                        name = state.currentArchiveName.ifBlank { "Archive" },
+                        formatLabel = ArchiveFormat.detectFromFileName(state.currentArchiveName)?.extension?.uppercase()
+                            ?: "ARCHIVE",
+                        sizeBytes = state.currentArchiveSizeBytes,
+                        action = RecentArchiveAction.EXTRACTED
+                    )
+                )
                 _uiState.update {
                     it.copy(
                         activeProgress = null,
@@ -702,5 +750,13 @@ class ArchiveViewModel(
 
     fun dismissBanner() {
         _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    fun removeRecentArchive(uriString: String) {
+        recentsRepository?.removeArchive(uriString)
+    }
+
+    fun clearRecentArchives() {
+        recentsRepository?.clearArchives()
     }
 }

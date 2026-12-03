@@ -244,4 +244,140 @@ struct ArcImageCoreTests {
         #expect(reloadedItems.first?.originalWidth == 150)
         #expect(reloadedItems.first?.originalHeight == 100)
     }
+
+    @Test("Apple-compliant macOS Updater enforces SemVer pre-release rules, verified URLs, and Mac App Store receipt delegation")
+    func macUpdateServiceSemVerAndAppleCompliance() async {
+        // 1. SemVer 2.0.0 pre-release & stable ordering
+        #expect(MacSemanticVersion.isNewer(candidate: "2.0.0-beta.2", than: "2.0.0-beta.1"))
+        #expect(MacSemanticVersion.isNewer(candidate: "2.0.0", than: "2.0.0-beta.2"))
+        #expect(!MacSemanticVersion.isNewer(candidate: "2.0.0-beta.2", than: "2.0.0-beta.2"))
+        #expect(!MacSemanticVersion.isNewer(candidate: "2.0.0-beta.1", than: "2.0.0"))
+
+        // 2. Mac App Store builds strictly delegate to App Store without external network calls
+        let masResult = await MacUpdateService.checkForUpdates(
+            currentVersion: "2.0.0",
+            includeBeta: true,
+            isAppStoreBuild: true
+        )
+        #expect(masResult == .managedByMacAppStore(currentVersion: "2.0.0"))
+
+        // 3. GitHub Releases JSON parsing: beta filtering, verified .dmg resolution & untrusted URL rejection
+        let releasesJSON = """
+        [
+          {
+            "tag_name": "v9.9.9",
+            "draft": false,
+            "prerelease": false,
+            "html_url": "https://evil.example.com/ArcImage.dmg",
+            "body": "Untrusted host"
+          },
+          {
+            "tag_name": "v2.0.0-beta.3",
+            "draft": false,
+            "prerelease": true,
+            "html_url": "https://github.com/petrosvassiliou/ArcImage/releases/tag/v2.0.0-beta.3",
+            "body": "Beta 3 with Recents strips",
+            "assets": [
+              {
+                "name": "ArcImage-2.0.0-beta.3-macOS.dmg",
+                "browser_download_url": "https://github.com/petrosvassiliou/ArcImage/releases/download/v2.0.0-beta.3/ArcImage-2.0.0-beta.3-macOS.dmg"
+              }
+            ]
+          },
+          {
+            "tag_name": "v1.9.0",
+            "draft": false,
+            "prerelease": false,
+            "html_url": "https://github.com/petrosvassiliou/ArcImage/releases/tag/v1.9.0",
+            "body": "Previous stable"
+          }
+        ]
+        """.data(using: .utf8)!
+
+        let stableOnly = MacUpdateService.parseReleasesJSON(
+            data: releasesJSON,
+            currentVersion: "2.0.0-beta.2",
+            includeBeta: false
+        )
+        #expect(stableOnly == .upToDate(currentVersion: "2.0.0-beta.2"))
+
+        let withBeta = MacUpdateService.parseReleasesJSON(
+            data: releasesJSON,
+            currentVersion: "2.0.0-beta.2",
+            includeBeta: true
+        )
+        if case .updateAvailable(let info) = withBeta {
+            #expect(info.latestVersion == "2.0.0-beta.3")
+            #expect(info.isPrerelease == true)
+            #expect(info.dmgDownloadURL?.lastPathComponent == "ArcImage-2.0.0-beta.3-macOS.dmg")
+        } else {
+            Issue.record("Expected updateAvailable for v2.0.0-beta.3")
+        }
+    }
+
+    @Test("Archive Manager and Picture Studio Recents persist, deduplicate, prune deleted files, and load into batch")
+    @MainActor
+    func recentArchivesAndImagesPersistenceAndDeduplication() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("recents_test_\(UUID().uuidString)")
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let suiteName = "com.arcimage.tests.recents.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let zipA = tempDir.appendingPathComponent("alpha.zip")
+        let zipB = tempDir.appendingPathComponent("bravo.7z")
+        try Data("alpha-bytes".utf8).write(to: zipA)
+        try Data("bravo-bytes".utf8).write(to: zipB)
+
+        // Create synthetic PNG image for recent pictures
+        let imgURL = tempDir.appendingPathComponent("sample.png")
+        let cs = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = CGContext(
+            data: nil,
+            width: 120,
+            height: 80,
+            bitsPerComponent: 8,
+            bytesPerRow: 120 * 4,
+            space: cs,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )!
+        let cg = ctx.makeImage()!
+        let mData = NSMutableData()
+        let imgDest = CGImageDestinationCreateWithData(mData as CFMutableData, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(imgDest, cg, nil)
+        CGImageDestinationFinalize(imgDest)
+        try (mData as Data).write(to: imgURL)
+
+        let state = MacAppState(userDefaults: defaults, initialDirectory: tempDir)
+        state.recordRecentArchive(url: zipA, action: .created)
+        state.recordRecentArchive(url: zipB, action: .opened)
+        // Re-recording zipA promotes it to index 0 and updates action without duplicating
+        state.recordRecentArchive(url: zipA, action: .extracted)
+        #expect(state.recentArchives.count == 2)
+        #expect(state.recentArchives[0].name == "alpha.zip")
+        #expect(state.recentArchives[0].action == .extracted)
+
+        state.recordRecentImageURLs([imgURL], action: .converted)
+        #expect(state.recentImages.count == 1)
+        #expect(state.recentImages[0].width == 120)
+        #expect(state.recentImages[0].action == .converted)
+
+        // Delete bravo.7z before reloading -> automatically pruned on init
+        try fm.removeItem(at: zipB)
+        let reloaded = MacAppState(userDefaults: defaults, initialDirectory: tempDir)
+        #expect(reloaded.recentArchives.count == 1)
+        #expect(reloaded.recentArchives[0].name == "alpha.zip")
+        #expect(reloaded.recentImages.count == 1)
+
+        reloaded.loadAllRecentImagesIntoBatch()
+        #expect(reloaded.imageBatchItems.count == 1)
+
+        reloaded.clearRecentArchives()
+        reloaded.clearRecentImages()
+        #expect(reloaded.recentArchives.isEmpty)
+        #expect(reloaded.recentImages.isEmpty)
+    }
 }

@@ -37,6 +37,7 @@ data class ShellUiState(
     val quickLaunchRequest: QuickLaunchAction? = null,
     val showUpdateDialog: Boolean = false,
     val autoCheckUpdates: Boolean = true,
+    val includeBetaUpdates: Boolean = false,
     val isCheckingUpdate: Boolean = false,
     val updateCheckResult: UpdateCheckResult? = null,
     val currentVersionName: String = BuildConfig.VERSION_NAME
@@ -93,6 +94,8 @@ class MainShellViewModel(
             useDynamicColor = initialDynamic,
             currentLanguage = LocaleController.getCurrentAppLanguage(),
             autoCheckUpdates = appUpdateRepository?.isAutoCheckEnabled() ?: true,
+            includeBetaUpdates = appUpdateRepository?.isIncludeBetaEnabled()
+                ?: BuildConfig.VERSION_NAME.contains("-"),
             currentVersionName = appUpdateRepository?.currentVersionName ?: BuildConfig.VERSION_NAME
         )
     )
@@ -217,6 +220,14 @@ class MainShellViewModel(
         _uiState.update { it.copy(autoCheckUpdates = enabled) }
     }
 
+    fun setIncludeBetaUpdates(enabled: Boolean) {
+        appUpdateRepository?.setIncludeBetaEnabled(enabled)
+        _uiState.update { it.copy(includeBetaUpdates = enabled) }
+        if (_uiState.value.showUpdateDialog) {
+            checkForUpdatesManually()
+        }
+    }
+
     fun performStartupUpdateCheckIfEnabled() {
         if (startupUpdateChecked) return
         startupUpdateChecked = true
@@ -268,14 +279,16 @@ object ArcImageViewModelFactory {
             val app = this.arcImageApplication()
             ArchiveViewModel(
                 archiveRepository = app.container.archiveRepository,
-                savedStateHandle = createSavedStateHandle()
+                savedStateHandle = createSavedStateHandle(),
+                recentsRepository = app.container.recentsRepository
             )
         }
         initializer {
             val app = this.arcImageApplication()
             ImageStudioViewModel(
                 imageRepository = app.container.imageRepository,
-                savedStateHandle = createSavedStateHandle()
+                savedStateHandle = createSavedStateHandle(),
+                recentsRepository = app.container.recentsRepository
             )
         }
         initializer {

@@ -20,6 +20,13 @@ struct ArcImageMacApp: App {
         .defaultSize(width: 1240, height: 800)
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    appState.showUpdateSheet = true
+                    appState.checkForUpdatesManually()
+                }
+            }
+
             CommandGroup(after: .newItem) {
                 Button("Open Files or Archive…") {
                     presentUniversalOpenPanel(state: appState)
@@ -145,6 +152,7 @@ final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
         self.boundState = state
         installSpacebarQuickLookMonitorIfNeeded()
         state.syncFinderQuickActions()
+        state.performStartupUpdateCheckIfEnabled()
         for action in pendingActions {
             state.handleFinderAction(action)
         }
@@ -181,7 +189,7 @@ final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
             return false
         }
 
-        if state.showCompressionSheet || state.pendingPasswordArchiveURL != nil {
+        if state.showCompressionSheet || state.showUpdateSheet || state.pendingPasswordArchiveURL != nil {
             return false
         }
         if NSApp.keyWindow?.attachedSheet != nil {
@@ -216,11 +224,18 @@ final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
             NSApp.appearance = nil
         }
 
-        let provider = ArcImageServicesProvider { [weak self] action in
-            Task { @MainActor in
-                self?.enqueueOrDispatch(action)
+        let provider = ArcImageServicesProvider(
+            onAction: { [weak self] action in
+                Task { @MainActor in
+                    self?.enqueueOrDispatch(action)
+                }
+            },
+            onQuickConvertedImages: { [weak self] createdURLs in
+                Task { @MainActor in
+                    self?.boundState?.recordRecentImageURLs(createdURLs, action: .converted)
+                }
             }
-        }
+        )
         self.servicesProvider = provider
         NSApp.servicesProvider = provider
         NSUpdateDynamicServices()
@@ -281,9 +296,14 @@ final class ArcImageAppDelegate: NSObject, NSApplicationDelegate {
 /// Registers macOS `NSServices` for Finder's Services menu (both interactive and 1-click image conversions).
 final class ArcImageServicesProvider: NSObject, @unchecked Sendable {
     private let onAction: @Sendable (FinderIncomingAction) -> Void
+    private let onQuickConvertedImages: @Sendable ([URL]) -> Void
 
-    init(onAction: @escaping @Sendable (FinderIncomingAction) -> Void) {
+    init(
+        onAction: @escaping @Sendable (FinderIncomingAction) -> Void,
+        onQuickConvertedImages: @escaping @Sendable ([URL]) -> Void = { _ in }
+    ) {
         self.onAction = onAction
+        self.onQuickConvertedImages = onQuickConvertedImages
     }
 
     @objc func compressWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
@@ -305,39 +325,36 @@ final class ArcImageServicesProvider: NSObject, @unchecked Sendable {
     }
 
     @objc func convertImageToJPGWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        let urls = Self.readFileURLs(from: pboard)
-        guard !urls.isEmpty else { return }
-        FinderQuickActionsManager.performQuickImageOperation(mode: "jpg", urls: urls, revealInFinder: true)
+        runQuickConversion(mode: "jpg", from: pboard)
     }
 
     @objc func convertImageToPNGWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        let urls = Self.readFileURLs(from: pboard)
-        guard !urls.isEmpty else { return }
-        FinderQuickActionsManager.performQuickImageOperation(mode: "png", urls: urls, revealInFinder: true)
+        runQuickConversion(mode: "png", from: pboard)
     }
 
     @objc func convertImageToHEICWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        let urls = Self.readFileURLs(from: pboard)
-        guard !urls.isEmpty else { return }
-        FinderQuickActionsManager.performQuickImageOperation(mode: "heic", urls: urls, revealInFinder: true)
+        runQuickConversion(mode: "heic", from: pboard)
     }
 
     @objc func convertImageToWebPWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        let urls = Self.readFileURLs(from: pboard)
-        guard !urls.isEmpty else { return }
-        FinderQuickActionsManager.performQuickImageOperation(mode: "webp", urls: urls, revealInFinder: true)
+        runQuickConversion(mode: "webp", from: pboard)
     }
 
     @objc func resizeImage50PercentWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        let urls = Self.readFileURLs(from: pboard)
-        guard !urls.isEmpty else { return }
-        FinderQuickActionsManager.performQuickImageOperation(mode: "resize50", urls: urls, revealInFinder: true)
+        runQuickConversion(mode: "resize50", from: pboard)
     }
 
     @objc func stripImageExifWithArcImage(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        runQuickConversion(mode: "strip-exif", from: pboard)
+    }
+
+    private func runQuickConversion(mode: String, from pboard: NSPasteboard) {
         let urls = Self.readFileURLs(from: pboard)
         guard !urls.isEmpty else { return }
-        FinderQuickActionsManager.performQuickImageOperation(mode: "strip-exif", urls: urls, revealInFinder: true)
+        let created = FinderQuickActionsManager.performQuickImageOperation(mode: mode, urls: urls, revealInFinder: true)
+        if !created.isEmpty {
+            onQuickConvertedImages(created)
+        }
     }
 
     private static func readFileURLs(from pboard: NSPasteboard) -> [URL] {

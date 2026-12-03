@@ -31,8 +31,13 @@ struct MacSettingsWindowView: View {
                 .tabItem {
                     Label("Finder Menu", systemImage: "contextualmenu.and.cursorarrow")
                 }
+
+            UpdatesSettingsTab(state: state)
+                .tabItem {
+                    Label("Updates", systemImage: "arrow.triangle.2.circlepath.circle")
+                }
         }
-        .frame(width: 600, height: 500)
+        .frame(width: 620, height: 510)
         .preferredColorScheme(state.appearanceMode.colorScheme)
     }
 }
@@ -452,6 +457,226 @@ struct FavoriteEditorSheet: View {
         .onAppear {
             titleText = favorite.displayTitle(using: state.strings)
             selectedSymbol = favorite.symbolName
+        }
+    }
+}
+
+// MARK: - 6. Apple-Compliant Updates Tab & Modal Update Sheet
+
+private struct UpdatesSettingsTab: View {
+    @Bindable var state: MacAppState
+
+    var body: some View {
+        Form {
+            Section("Software Update Status") {
+                LabeledContent("Installed Version") {
+                    Text("v\(state.currentVersionName)")
+                        .font(.body.monospacedDigit().weight(.medium))
+                }
+
+                MacUpdateStatusRow(state: state)
+            }
+
+            Section("Automatic Update Preferences") {
+                Toggle("Check for updates automatically on launch", isOn: $state.autoCheckUpdates)
+                Toggle("Include Beta pre-releases", isOn: $state.includeBetaUpdates)
+                    .onChange(of: state.includeBetaUpdates) { _, _ in
+                        if state.updateStatus != .idle {
+                            state.checkForUpdatesManually()
+                        }
+                    }
+            }
+
+            Section("macOS Security & App Store Compliance") {
+                Label {
+                    Text(
+                        MacUpdateService.isMacAppStoreBuild()
+                            ? "This build is managed exclusively by the Mac App Store (Apple Review Guideline 2.5.2)."
+                            : "Direct downloads open verified GitHub Release .dmg packages so macOS Gatekeeper & XProtect validate signatures before installation."
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                } icon: {
+                    Image(systemName: "checkmark.shield.fill")
+                        .foregroundStyle(.green)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct MacUpdateSheetView: View {
+    @Bindable var state: MacAppState
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                MacBrandEmblem(size: 46)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("ArcImage Software Update")
+                        .font(.title3.weight(.bold))
+                    Text("Installed version: v\(state.currentVersionName)")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+
+            MacUpdateStatusRow(state: state)
+                .padding(14)
+                .glassEffect(.regular, in: .rect(cornerRadius: 16))
+
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle("Check for updates automatically", isOn: $state.autoCheckUpdates)
+                Toggle("Include Beta pre-releases", isOn: $state.includeBetaUpdates)
+                    .onChange(of: state.includeBetaUpdates) { _, _ in
+                        state.checkForUpdatesManually()
+                    }
+            }
+            .font(.callout)
+
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.shield.fill")
+                    .foregroundStyle(.green)
+                Text(
+                    MacUpdateService.isMacAppStoreBuild()
+                        ? "Managed exclusively via Mac App Store."
+                        : "Verified via macOS Gatekeeper & XProtect — no background self-patching."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            HStack {
+                Button("Check Again") {
+                    state.checkForUpdatesManually()
+                }
+                .disabled(state.updateStatus == .checking)
+
+                Spacer()
+
+                if case .updateAvailable(let info) = state.updateStatus {
+                    Button {
+                        MacUpdateService.openVerifiedUpdate(info)
+                        dismiss()
+                    } label: {
+                        Label(
+                            info.dmgDownloadURL != nil ? "Download Verified .DMG" : "Open Release Page",
+                            systemImage: "arrow.down.circle.fill"
+                        )
+                    }
+                    .buttonStyle(.borderedProminent)
+                } else if case .managedByMacAppStore = state.updateStatus {
+                    Button("Open Mac App Store") {
+                        MacUpdateService.openMacAppStoreUpdates()
+                        dismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+
+                Button("Close") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 480)
+        .onAppear {
+            if state.updateStatus == .idle {
+                state.checkForUpdatesManually()
+            }
+        }
+    }
+}
+
+private struct MacUpdateStatusRow: View {
+    @Bindable var state: MacAppState
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch state.updateStatus {
+            case .idle:
+                HStack {
+                    Label("Ready to check for updates", systemImage: "arrow.triangle.2.circlepath")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check Now") {
+                        state.checkForUpdatesManually()
+                    }
+                }
+
+            case .checking:
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Checking GitHub Releases…")
+                        .foregroundStyle(.secondary)
+                }
+
+            case .upToDate(let current):
+                HStack {
+                    Label("ArcImage v\(current) is up to date", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                        .font(.body.weight(.medium))
+                    Spacer()
+                    Button("Check Again") {
+                        state.checkForUpdatesManually()
+                    }
+                }
+
+            case .managedByMacAppStore:
+                HStack {
+                    Label("Updates are delivered through the Mac App Store", systemImage: "bag.fill")
+                        .font(.body.weight(.medium))
+                    Spacer()
+                    Button("Open App Store") {
+                        MacUpdateService.openMacAppStoreUpdates()
+                    }
+                }
+
+            case .updateAvailable(let info):
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label(
+                            "New \(info.isPrerelease ? "Beta " : "")Release Available: v\(info.latestVersion)",
+                            systemImage: "sparkles"
+                        )
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        Spacer()
+                        Button {
+                            MacUpdateService.openVerifiedUpdate(info)
+                        } label: {
+                            Text(info.dmgDownloadURL != nil ? "Download .DMG" : "View Release")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+
+                    if !info.releaseNotes.isEmpty {
+                        ScrollView {
+                            Text(info.releaseNotes)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 90)
+                    }
+                }
+
+            case .failed(let message):
+                HStack {
+                    Label("Update check failed: \(message)", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.callout)
+                    Spacer()
+                    Button("Retry") {
+                        state.checkForUpdatesManually()
+                    }
+                }
+            }
         }
     }
 }

@@ -189,4 +189,14 @@
     <string name="update_ready_restart">Mise à jour téléchargée — Redémarrer pour appliquer</string>
     <string name="update_check_failed">Impossible de vérifier les mises à jour pour le moment</string>
     <string name="update_play_protect_note">Les mises à jour passent par Google Play ou le navigateur système avec vérification complète Google Play Protect.</string>
+    <string name="update_include_beta_label">Inclure les mises à jour Bêta</string>
+    <string name="update_include_beta_desc">Recevoir les préversions Bêta lorsqu\'elles sont disponibles</string>
+    <string name="recents_archives_title">Archives récentes</string>
+    <string name="recents_images_title">Images récentes</string>
+    <string name="recents_clear">Effacer</string>
+    <string name="recents_add_all">Tout ajouter</string>
+    <string name="recents_badge_opened">Ouverte</string>
+    <string name="recents_badge_created">Créée</string>
+    <string name="recents_badge_extracted">Extraite</string>
+    <string name="recents_badge_converted">Convertie</string>
 </resources>
