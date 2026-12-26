@@ -1,3 +1,5 @@
+> **Archived Repository:** This multi-platform repository has been archived. Active development continues exclusively for Apple platforms (macOS, iPadOS, iOS, and iPhone Duo) in **ArcImageX**.
+
 <div align="center">
 
 <img src="docs/logo.svg" alt="ArcImage Logo" width="112" height="112" />
